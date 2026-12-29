@@ -1,99 +1,149 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fenStringToPositionObject } from 'react-chessboard';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import Analysis, { EvaluationBar } from '../components/Analysis.jsx';
 import Board from '../components/Board.jsx';
+import Moves from '../components/Moves.jsx';
 import PlayerRow from '../components/PlayerRow.jsx';
-import { describe, resultText } from '../pieces.js';
+import Review, { useReview } from '../components/Review.jsx';
+import { PieceDialog, placingHint, Pocket, PromotionDialog, Shop, useTurn } from '../components/Turn.jsx';
+import { POCKET_ORDER, resultText } from '../pieces.js';
+import { RatingNote } from '../ratings.jsx';
 import { useSession } from '../session.jsx';
 import { useAnalysis } from '../useAnalysis.js';
+import { useBranches } from '../useBranches.js';
 
 const NO_MOVES_LEFT = ['checkmate', 'stalemate'];
+const NOTHING = { legal_moves: [], placeable: [], empty_squares: [] };
 
 function Viewer({ match }) {
   const { me } = useSession();
-  const [index, setIndex] = useState(0);
+  const { code, steps } = match;
+  const last = steps.length - 1;
   const [color, setColor] = useState(match.color);
-  const current = useRef(null);
-  const last = match.steps.length - 1;
-  const positions = useMemo(() => match.steps.map((step) => fenStringToPositionObject(step.fen, 8, 8)), [match]);
-  const go = (to) => setIndex((from) => Math.max(0, Math.min(last, typeof to === 'function' ? to(from) : to)));
+  const [rolling, setRolling] = useState(false); // While choosing what a roll brings.
+  const tree = useBranches({ code, steps, mayPlay: Boolean(me) });
+  const review = useReview({ code, count: last, step: tree.branch ? null : tree.step, wanted: Boolean(me) });
+  const { here, branch, step, view } = tree;
 
-  const step = match.steps[index];
-  const turn = step.fen.split(' ')[1];
-  const over = index === last && NO_MOVES_LEFT.includes(match.end_reason);
-  const analysis = useAnalysis({ code: match.code, step: index, situation: String(index), wanted: Boolean(me) && !over });
+  const position = useMemo(() => fenStringToPositionObject(view.fen, 8, 8), [view.fen]);
+  const side = view.fen.split(' ')[1];
+  const atEnd = !branch && step === last;
+  const over = branch ? Boolean(view.end_reason) : atEnd && NO_MOVES_LEFT.includes(match.end_reason);
+  const analysis = useAnalysis({ code, step, line: tree.line, situation: here, wanted: Boolean(me) && !over });
+  const judged = branch ? branch.judged : review.ratings[step];
+
+  const canAct = Boolean(me && tree.choices) && !over && !tree.busy;
+  const turn = useTurn({ choices: tree.choices ?? NOTHING, color: side, position, canAct, situation: here, act: tree.act });
 
   useEffect(() => {
-    const steps = { ArrowLeft: (i) => i - 1, ArrowRight: (i) => i + 1, Home: 0, End: last };
+    const targets = { ArrowLeft: tree.previous, ArrowRight: tree.next, Home: '0', End: String(last) };
     function onKey(event) {
-      if (!(event.key in steps) || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!(event.key in targets) || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]')) return;
       event.preventDefault();
-      go(steps[event.key]);
+      if (targets[event.key] !== undefined) tree.go(targets[event.key]);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [last]);
-  useEffect(() => {
-    // Not scrollIntoView, which would move the page as well.
-    const item = current.current;
-    if (item) item.parentElement.scrollTop = item.offsetTop - item.parentElement.clientHeight / 2;
-  }, [index]);
+  });
 
-  const row = (side) => (
+  const row = (of) => (
     <PlayerRow
-      player={side === 'w' ? match.white : match.black}
-      color={side}
-      seconds={step.seconds?.[side]}
-      points={step.points[side]}
-      pocket={step.pockets[side]}
+      player={of === 'w' ? match.white : match.black}
+      color={of}
+      active={side === of && !over}
+      seconds={branch ? null : view.seconds?.[of]}
+      points={view.points[of]}
+      pocket={view.pockets[of]}
     />
   );
   return (
-    <div className="game">
+    <div className="game reviewing">
       <div className="board-column">
         {row(color === 'w' ? 'b' : 'w')}
         <Board
-          fen={step.fen}
-          position={positions[index]}
+          fen={here}
+          position={position}
           color={color}
-          lastMove={step.last_move}
-          checked={step.check && turn}
+          lastMove={view.last_move}
+          checked={view.check && side}
           suggestion={analysis.suggestion}
-          bar={analysis.on && <EvaluationBar color={color} value={analysis.latest} result={over ? match : null} />}
+          bar={analysis.on && <EvaluationBar color={color} value={analysis.latest} result={over ? (branch ? view : match) : null} />}
+          badge={judged?.rating && view.action?.type !== 'roll' && view.action?.type !== 'buy' ? { square: view.last_move.at(-1), rating: judged.rating } : null}
+          styles={turn.styles}
+          options={turn.options}
         />
         {row(color)}
         <div className="steps">
-          <button aria-label="First position" disabled={index === 0} onClick={() => go(0)}>«</button>
-          <button aria-label="Back" disabled={index === 0} onClick={() => go((i) => i - 1)}>‹</button>
-          <button aria-label="Forward" disabled={index === last} onClick={() => go((i) => i + 1)}>›</button>
-          <button aria-label="Last position" disabled={index === last} onClick={() => go(last)}>»</button>
+          <button aria-label="First position" disabled={here === '0'} onClick={() => tree.go('0')}>«</button>
+          <button aria-label="Back" disabled={tree.previous === undefined} onClick={() => tree.go(tree.previous)}>‹</button>
+          <button aria-label="Forward" disabled={tree.next === undefined} onClick={() => tree.go(tree.next)}>›</button>
+          <button aria-label="Last position" disabled={atEnd} onClick={() => tree.go(String(last))}>»</button>
           <button className="flip" onClick={() => setColor(color === 'w' ? 'b' : 'w')}>Flip</button>
         </div>
       </div>
       <aside className="panel">
-        <p className="status">{resultText(match)}</p>
-        <p className="muted">{new Date(match.played_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
+        <div>
+          <p className="status">{resultText(match)}</p>
+          <p className="muted">{new Date(match.played_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
+        </div>
         {last === 0
           ? <p className="muted">The moves of this match were not kept, only how it ended. Newer matches can be replayed.</p>
           : (
-            <ol className="moves" aria-label="Moves">
-              {match.steps.map((other, number) => (
-                <li key={number} ref={number === index ? current : null}>
-                  <button aria-current={number === index ? 'step' : undefined} onClick={() => go(number)}>
-                    {number === 0
-                      ? 'Start'
-                      : <><span className={`disc ${other.by}`} role="img" aria-label={other.by === 'w' ? 'White' : 'Black'} />{describe(other.action, positions[number - 1])}</>}
-                  </button>
-                </li>
-              ))}
-            </ol>
+            <>
+              <Review review={review} steps={steps} />
+              <Moves steps={steps} ratings={review.ratings} tree={tree} />
+              <p className="muted legend">🎲N rolled a knight · $R bought a rook · N@e4 placed a knight on e4</p>
+              <RatingNote judged={judged} notation={view.action?.notation} working={branch ? !branch.unrated : review.working} />
+            </>
           )}
         {me
-          ? <Analysis analysis={analysis} position={positions[index]} note="Shows who is better and the best moves." idle="The match is over here. Step back to analyze." />
-          : <p className="muted"><Link to="/signin">Sign in</Link> to analyze this match.</p>}
+          ? (
+            <>
+              <Analysis
+                analysis={analysis}
+                position={position}
+                note="Shows who is better and the best moves."
+                idle="The match is over here. Step back to analyze."
+                onPlay={canAct ? tree.act : undefined}
+              />
+              {!over && (
+                <section className="try" aria-label="Try your own moves">
+                  <p>
+                    <strong>Try your own moves</strong>{' '}
+                    <span className="muted">
+                      {placingHint(turn) ?? `for both sides. ${side === 'w' ? 'White' : 'Black'} is to play, with ${view.points[side]} points.`}
+                    </span>
+                  </p>
+                  {tree.choices && (
+                    <>
+                      <Shop turn={turn} points={view.points[side]} onRoll={() => setRolling(true)} onBuy={(piece) => tree.act({ type: 'buy', piece })} />
+                      {POCKET_ORDER.some((piece) => view.pockets[side][piece]) && <Pocket turn={turn} pocket={view.pockets[side]} />}
+                    </>
+                  )}
+                </section>
+              )}
+              {branch && view.end_reason && <p className="muted">This branch ends here: {resultText(view)}.</p>}
+              {branch && <button onClick={() => tree.go(String(step))}>Back to the match</button>}
+              {tree.failure && <p className="error" role="alert">{tree.failure}</p>}
+            </>
+          )
+          : <p className="muted"><Link to="/signin">Sign in</Link> to rate the moves, analyze and try your own.</p>}
       </aside>
+      <PromotionDialog turn={turn} />
+      {rolling && (
+        <PieceDialog
+          title="What does the roll bring?"
+          color={side}
+          pieces={POCKET_ORDER}
+          onClose={() => setRolling(false)}
+          onChoose={(piece) => {
+            setRolling(false);
+            tree.act({ type: 'roll', piece });
+          }}
+        />
+      )}
     </div>
   );
 }

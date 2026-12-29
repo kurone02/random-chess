@@ -104,6 +104,10 @@ std::string_view describe(Outcome outcome);
 // `times_seen` counts this position since the last action that cannot be undone.
 Outcome outcome(const State& state, int times_seen = 1);
 
+// How an action is written down, given the board before it: Nxe5+ and e8=Q# as in chess,
+// N@e4 for placing a knight, $R for buying a rook, and 🎲N for rolling a knight.
+std::string notation(const Board& board, Action action);
+
 // The player asked for something the rules do not allow. The text is meant for them.
 class IllegalAction : public std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -126,11 +130,15 @@ public:
     void check_roll() const;  // Whether rolling is allowed, before drawing a piece.
     void roll(std::string_view piece);  // The caller draws it with ROLL_WEIGHTS.
 
+    // The same for an action that is about to be made, in the words of the functions above.
+    std::string notation(std::string_view kind, std::string_view piece, std::string_view target) const;
+
     std::vector<std::string> legal_moves() const;
     std::vector<std::string> placeable_squares() const;
     std::vector<std::string> empty_squares() const;  // Only if the player can pay for one.
 
 private:
+    Action read_move(std::string_view uci) const;
     void require_playing() const;
     void finish_turn(Action action);
 };

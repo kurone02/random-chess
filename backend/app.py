@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
-from . import admin, auth, db, matches, players, watch
+from . import admin, auth, db, matches, players, review, watch
 
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -47,6 +47,7 @@ app.include_router(auth.router)
 app.include_router(matches.router)
 app.include_router(players.router)
 app.include_router(watch.router)
+app.include_router(review.router)
 app.include_router(admin.router)
 
 

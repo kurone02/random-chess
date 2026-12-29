@@ -85,6 +85,11 @@ class Game:
         """Empty squares that the player to move can pay to place a piece on."""
         return [] if self.is_over else self._rules().empty_squares()
 
+    def notation(self, action: dict) -> str:
+        """How an action that is possible now is written down, such as Nxe5+, N@e4, $R or 🎲N."""
+        target = action.get("uci") or action.get("square") or ""
+        return self._rules().notation(action["type"], action.get("piece") or "", target)
+
     # -- actions ---------------------------------------------------------
 
     def move(self, color: str, uci: str) -> None:
@@ -92,12 +97,13 @@ class Game:
         game.move(_plain(uci))
         self._update(game, [uci[:2], uci[2:4]])
 
-    def roll(self, color: str) -> str:
-        """Buy a random piece. This does not use up the turn."""
+    def roll(self, color: str, piece: str | None = None) -> str:
+        """Buy a random piece. This does not use up the turn. Only for trying things out can it be chosen."""
         game = self._rules_for(color)
         game.check_roll()
-        piece = _rng.choices(list(rules.ROLL_WEIGHTS), weights=list(rules.ROLL_WEIGHTS.values()))[0]
-        game.roll(piece)
+        if piece is None:
+            piece = _rng.choices(list(rules.ROLL_WEIGHTS), weights=list(rules.ROLL_WEIGHTS.values()))[0]
+        game.roll(_plain(piece))
         self._update(game, self.last_move)
         return piece
 

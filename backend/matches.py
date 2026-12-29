@@ -206,6 +206,18 @@ def players(match: sqlite3.Row) -> dict:
     return found
 
 
+def choices(game: Game, may_act: bool = True) -> dict:
+    """What the player to move can do, and what it costs."""
+    return {
+        "roll_price": ROLL_PRICE,
+        "buy_prices": BUY_PRICES,
+        "empty_square_fee": EMPTY_SQUARE_FEE,
+        "legal_moves": game.legal_moves() if may_act else [],
+        "placeable": game.placeable_squares() if may_act else [],
+        "empty_squares": game.empty_squares() if may_act else [],
+    }
+
+
 def view(match: sqlite3.Row, seat: str) -> dict:
     """What someone may see. The points and pockets of a player stay private, except to analysts."""
     now = time.time()
@@ -234,12 +246,7 @@ def view(match: sqlite3.Row, seat: str) -> dict:
         "color": seat,
         "points": game.points[seat],
         "pocket": game.pockets[seat],
-        "roll_price": ROLL_PRICE,
-        "buy_prices": BUY_PRICES,
-        "empty_square_fee": EMPTY_SQUARE_FEE,
-        "legal_moves": game.legal_moves() if my_turn else [],
-        "placeable": game.placeable_squares() if my_turn else [],
-        "empty_squares": game.empty_squares() if my_turn else [],
+        **choices(game, my_turn),
     }
 
 

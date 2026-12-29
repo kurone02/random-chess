@@ -6,8 +6,11 @@ export function PieceIcon({ color, piece }) {
   return defaultPieces[`${color}${piece.toUpperCase()}`]();
 }
 
-/** Name, points and pieces in hand if they may be seen, and clock. */
-export default function PlayerRow({ player, color, active, seconds, since = 0, points, pocket }) {
+/**
+ * Name, points and pieces in hand if they may be seen, and clock. The clock only runs in
+ * live matches, which say `since` when it had these `seconds`. In a replay it stands still.
+ */
+export default function PlayerRow({ player, color, active, seconds, since, points, pocket }) {
   return (
     <div className={`player${active ? ' active' : ''}`}>
       <span className={`disc ${color}`} aria-label={color === 'w' ? 'White' : 'Black'} role="img" />
@@ -25,7 +28,7 @@ export default function PlayerRow({ player, color, active, seconds, since = 0, p
         </span>
       )}
       {seconds !== undefined && seconds !== null && (
-        <Clock seconds={seconds} since={since} running={active} label={`Time left for ${player.username}`} />
+        <Clock seconds={seconds} since={since} running={active && since !== undefined} label={`Time left for ${player.username}`} />
       )}
     </div>
   );

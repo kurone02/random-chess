@@ -9,6 +9,22 @@ namespace engine {
 using namespace chess;
 using rules::Kind;
 
+namespace {
+
+Action read_action(std::istream& values) {
+    std::string kind, first, second;
+    values >> kind >> first;
+    if (kind == "move" && first.size() >= 4)
+        return Action::move(parse_square(first.substr(0, 2)), parse_square(first.substr(2, 2)), parse_piece(first.substr(4)));
+    const Piece piece = parse_piece(first);
+    if (kind == "buy") return Action::buy(piece);
+    if (kind == "roll") return Action::roll(piece);
+    values >> second;
+    return Action::place(piece, parse_square(second));
+}
+
+}  // namespace
+
 Question read_question(std::istream& input) {
     Question question;
     for (std::string line; std::getline(input, line);) {
@@ -28,6 +44,8 @@ Question read_question(std::istream& input) {
             values >> question.seconds;
         } else if (name == "threads") {
             values >> question.threads;
+        } else if (name == "played") {
+            question.played = read_action(values);
         } else if (name == "level") {
             values >> question.level;
         } else if (name == "seed") {
@@ -76,9 +94,10 @@ std::string described(Action action) {
 }
 
 std::string described(Action action, const Board& board) {
-    if (action.kind != Kind::PLACE) return described(action);
+    const std::string text = described(action) + R"(, "notation": ")" + rules::notation(board, action) + '"';
+    if (action.kind != Kind::PLACE) return text;
     const int fee = board.at[action.to] == NO_PIECE ? rules::EMPTY_SQUARE_FEE : 0;
-    return described(action) + R"(, "fee": )" + std::to_string(fee);
+    return text + R"(, "fee": )" + std::to_string(fee);
 }
 
 }  // namespace engine

@@ -44,7 +44,36 @@ Wrong passwords are limited to 20 per address and 100 per account in 15 minutes,
 - **Watch** lists the matches being played. Everyone who is signed in can follow them live, without the points and pieces in hand, which stay secret until the match is over.
 - **Replays** are linked from the match history on every profile. They show every move, roll and purchase, with what both players had. Matches from before replays were added only show their last position.
 - **Analysis** gives an evaluation bar, the best three options, whether to spend points first and where to put a piece you get that way. The first answer comes after about a second and gets better for up to 30 seconds. Everyone who is signed in can use it on finished matches. On live matches only analysts can, and they also see what both players have in hand, so only appoint people you trust not to pass that on.
+- **Ratings** are for finished matches. They appear by themselves when someone who is signed in opens a replay, starting with the position that is shown. 100 actions take about half a minute, and the result is kept for everyone who may see the match.
+- **Branches**: in a replay, anyone who is signed in can move, place, buy and roll for either side from any position, and choose what a roll brings. Every tried action is rated too. Branches are gone when the page is left.
 - Analysts cannot analyze their own match against a person. Against a bot they can, but then the match does not count for the bot leaderboards and nobody else can see it.
+
+### Notation
+
+| Written | Meaning |
+| --- | --- |
+| `Nxe5+` | An ordinary move, as everywhere in chess |
+| `N@e4` | Placed a knight on e4 |
+| `🎲N` | Rolled, and got a knight |
+| `$R` | Bought a rook |
+
+### How moves are rated
+
+Every evaluation is turned into a chance to win, with `1 / (1 + e^(-score / 350))` for a score in 1/100 pawn. The 350 was fitted to games between bots. What counts is how much of that chance an action gives away compared with the best one:
+
+| Rating | Gives away |
+| --- | --- |
+| ★ Best | at most 1% |
+| ✓ Good | at most 5% |
+| ?! Inaccuracy | at most 10% |
+| ? Mistake | at most 20% |
+| ?? Blunder | more |
+| ! Great | as little as the best, while every other move or placement is at least 10% worse. Simply winning material does not count. |
+| !! Brilliant | as little as the best, although it gives up material without need. Not if the player is worse off after it, or was winning anyway. |
+
+A roll is rated by what it brings on average, because deciding to roll is up to the player and the piece is not. The difference is shown as luck. An action without alternatives is not rated. The limits are at the top of `backend/review.py`. After changing how the engine judges, raise `VERSION` there. A rating comes from half a second of thinking, so one that is close to a limit can come out differently in a longer analysis.
+
+### The engine
 
 The analysis engine is in `cpp/`. It knows both players' points and pieces, considers placing and buying for both sides, averages over what a roll may bring, and thinks for up to 30 seconds on up to 8 processor cores. It stops as soon as nobody is looking at that position anymore. When more people ask than there is room for, everyone gets at least 3 seconds. Both times are at the top of `backend/watch.py`. "M3" means mate in 3 moves, whatever the other side places, buys or rolls. The evaluation of other positions is an estimate.
 
@@ -77,6 +106,8 @@ To change the rules, start with the constants at the top of `cpp/rules.hpp`, the
 | `backend/engine.py` | Loads the C++ rules, and says how to ask the C++ programs |
 | `backend/game.py` | A game as the server keeps it: storage, drawing lots, resigning and clocks |
 | `backend/watch.py` | Live matches, replays and who may analyze what |
+| `backend/explore.py` | Branches: positions that could have come up in a match |
+| `backend/review.py` | How good every action was |
 | `backend/matches.py` | Creating, joining and playing matches, ratings, clocks, live updates, running the bots |
 | `backend/players.py` | Leaderboards and player profiles |
 | `backend/auth.py` | Accounts and sessions |

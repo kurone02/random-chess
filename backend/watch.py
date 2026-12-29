@@ -16,17 +16,15 @@ import os
 import sqlite3
 import time
 from collections.abc import AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
 
 from . import db, engine, matches
 from .auth import CurrentUser, optional_user, required_from_our_pages
-from .engine import rules
-from .game import Game
+from .explore import Spot, game_at, with_notation
 
 ANALYSIS_SECONDS = 30.0
 SHARED_SECONDS = 3.0  # What everyone gets at least when others are waiting for their turn.
@@ -43,18 +41,24 @@ class Analyses:
         self.waiting = 0
         self.running: dict[int, asyncio.Task] = {}
 
-    async def _think(self, position: dict, answers: asyncio.Queue) -> None:
-        self.waiting += 1
+    @asynccontextmanager
+    async def room(self, patient: bool = False) -> AsyncIterator[None]:
+        """Waits until the engine may be started. While someone waits who is not patient, others get less time."""
+        self.waiting += not patient
         try:
             await self.free.acquire()
         finally:
-            self.waiting -= 1
+            self.waiting -= not patient
         try:
-            async with aclosing(matches.engine_answers(engine.ANALYSIS, engine.question(**position))) as found:
-                async for answer in found:
-                    answers.put_nowait(answer)
+            yield
         finally:
             self.free.release()
+
+    async def _think(self, position: dict, answers: asyncio.Queue) -> None:
+        question = engine.question(**position)
+        async with self.room(), aclosing(matches.engine_answers(engine.ANALYSIS, question)) as found:
+            async for answer in found:
+                answers.put_nowait(answer)
 
     async def ask(self, user_id: int, position: dict, request: Request) -> AsyncIterator[dict]:
         """Better and better answers, until the time is up or the user is gone.
@@ -149,42 +153,35 @@ def replay(code: str, user: Annotated[sqlite3.Row | None, Depends(optional_user)
         "winner": game.winner,
         "end_reason": game.end_reason,
         "played_at": (match["finished_at"] or match["created_at"]).replace(" ", "T") + "Z",
-        "steps": steps,
+        "steps": with_notation(steps),
     }
 
 
-class Question(BaseModel):
-    step: int | None = Field(default=None, ge=0)  # Which position of a finished match.
-
-
-def _finished_position(steps: list[dict], number: int) -> dict:
-    if number >= len(steps):
-        raise HTTPException(404, "That match has no such position.")
-    earlier: list[str] = []  # Positions that could still come back, for spotting repetitions.
-    for step in steps[: number + 1]:
-        action = step.get("action", {}).get("type")
-        if action in matches.SPENDING:
-            continue
-        if action and rules.is_final(action, step["fen"]):
-            earlier.clear()
-        earlier.append(rules.position(step["fen"]))
-    step = steps[number]
-    return {"fen": step["fen"], "points": step["points"], "pockets": step["pockets"], "positions": earlier}
+def finished_steps(code: str, user: Annotated[sqlite3.Row | None, Depends(optional_user)]) -> tuple[str, list[dict]]:
+    """The code and the steps of a match that this user may see the whole of."""
+    with db.connect() as connection:
+        match, _ = _visible(connection, code, user)
+        if match["status"] != "finished":
+            raise HTTPException(409, "That match is not finished.")
+        return match["code"], _steps(connection, match)
 
 
 @router.post("/matches/{code}/analysis", dependencies=[Depends(required_from_our_pages)])
-async def analyse(code: str, question: Question, user: CurrentUser, request: Request) -> StreamingResponse:
-    """One answer per line, each from looking further ahead than the one before."""
+async def analyse(code: str, spot: Spot, user: CurrentUser, request: Request) -> StreamingResponse:
+    """One answer per line, each from looking further ahead than the one before.
+
+    Branches are only for finished matches. While one is played, it is about the current position.
+    """
     now_assisted = False
     with db.connect() as connection:
         match, color = _visible(connection, code, user)
         if match["status"] == "finished":
             steps = _steps(connection, match)
-            position = _finished_position(steps, len(steps) - 1 if question.step is None else question.step)
+            game = game_at(steps, spot)
         elif match["status"] == "playing":
             if not user["is_analyst"]:
                 raise HTTPException(403, "Only analysts can analyze a match that is being played.")
-            game: Game = matches.load_game(match)
+            game = matches.load_game(match)
             if color and not match["bot"]:
                 raise HTTPException(403, "You cannot analyze your own match against another player.")
             if color and game.turn != color:
@@ -192,13 +189,13 @@ async def analyse(code: str, question: Question, user: CurrentUser, request: Req
             if color and not match["assisted"]:
                 connection.execute("UPDATE matches SET assisted = 1 WHERE code = ?", (match["code"],))
                 now_assisted = True
-            position = {"fen": game.fen, "points": game.points, "pockets": game.pockets, "positions": game.positions}
         else:
             raise HTTPException(409, "There is nothing to analyze in that match.")
     if now_assisted:
         await matches.hub.disconnect_spectators(match["code"], "This match is now private.")
-    if not Game(position["fen"]).legal_moves():
+    if not game.legal_moves():
         raise HTTPException(409, "The match is over in this position.")
+    position = {"fen": game.fen, "points": game.points, "pockets": game.pockets, "positions": game.positions}
     answers = analyses.ask(user["id"], {**position, "seconds": ANALYSIS_SECONDS}, request)
     first = await anext(answers, None)  # Before that, a proper error is still possible.
     if first is None:

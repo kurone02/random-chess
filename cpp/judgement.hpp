@@ -38,4 +38,7 @@ struct Position {
     int judge() const;  // From the view of the player to move.
 };
 
+// The chance to win with such a score, where a draw counts as half a win: from 0 to 1.
+double chance_of(double score);
+
 }  // namespace engine

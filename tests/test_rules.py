@@ -38,6 +38,14 @@ def expected_end(board, moves, positions):
     return "75-move rule" if board.halfmove_clock >= 150 else None
 
 
+def check_notation(game, board, move, seen):
+    """Has to be asked before the move is made, and compared after it."""
+    written = game.notation("move", "", move.uci())
+    assert written.rstrip("+#") == board.san(move).rstrip("+#")
+    seen["disambiguation"] += len(written.rstrip("+#").replace("x", "")) > 3 and written[0] in "NBRQ"
+    return written, "+" if board.gives_check(move) else ""
+
+
 def play(seed, start, seen):
     """One random game on both sides. Counts in `seen` what came up, to know what was tested."""
     rng = random.Random(seed)
@@ -82,7 +90,9 @@ def play(seed, start, seen):
             seen["promotion"] += move.promotion is not None
             seen["move out of check"] += board.is_check()
             seen["move out of double check"] += len(board.checkers()) > 1
+            written, ending = check_notation(game, board, move, seen)
             game.move(move.uci())
+            assert written.lstrip("abcdefgh12345678xNBRQK=") == ("#" if game.end_reason == "checkmate" else ending)
             board.push(move)
 
 
@@ -91,7 +101,7 @@ def test_random_games_follow_the_rules_of_chess():
     for seed in range(60 * len(STARTS)):
         play(seed, STARTS[seed % len(STARTS)], seen)
     for case in (
-        "en passant", "promotion", "place", "move out of check", "move out of double check",
+        "en passant", "promotion", "place", "disambiguation", "move out of check", "move out of double check",
         "checkmate", "stalemate", "insufficient material", "75-move rule",
     ):  # fmt: skip
         assert seen[case], f"never came up: {case}"

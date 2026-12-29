@@ -91,6 +91,7 @@ PYBIND11_MODULE(rules, module) {
         .def("buy", &Game::buy, py::arg("piece"))
         .def("check_roll", &Game::check_roll)
         .def("roll", &Game::roll, py::arg("piece"))
+        .def("notation", &Game::notation, py::arg("kind"), py::arg("piece"), py::arg("target"))
         .def("legal_moves", &Game::legal_moves)
         .def("placeable_squares", &Game::placeable_squares)
         .def("empty_squares", &Game::empty_squares)

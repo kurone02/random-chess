@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS steps (  -- For replays: the position after every act
     data   TEXT NOT NULL,
     PRIMARY KEY (code, number)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS verdicts (  -- How good the actions of a finished match were, see `review.py`.
+    code    TEXT NOT NULL,
+    number  INTEGER NOT NULL,  -- Of the step that the action led to.
+    version INTEGER NOT NULL,
+    data    TEXT NOT NULL,
+    PRIMARY KEY (code, number)
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS matches_white ON matches(white_id, status);
 CREATE INDEX IF NOT EXISTS matches_black ON matches(black_id, status);
 """

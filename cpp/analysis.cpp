@@ -5,7 +5,8 @@
 // and share what they find out.
 //
 // It reads one position from its input (see question.hpp), and prints an answer per line
-// as JSON, each from looking further ahead than the one before.
+// as JSON, each from looking further ahead than the one before. If it is told what was played,
+// it also says how that compares with the best.
 #include <unistd.h>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -53,9 +55,14 @@ struct Table {
     std::size_t sure = 0;  // How many options, from the first, do not depend on luck.
     // The last row, once there is a forced mate. It only looks for shorter ones, without shortcuts.
     int mates_row = DEEPEST + 1;
+    Cell played_deeper;  // What was played, from further ahead than the rows go after a mate was found.
+    std::optional<std::size_t> played;  // The option that needs an exact score, however bad it is.
     std::mutex mutex;
 
-    explicit Table(const std::vector<Option>& options) : rows(DEEPEST + 1, Row(options.size())) {
+    Table(const std::vector<Option>& options, const std::optional<Action>& action) : rows(DEEPEST + 1, Row(options.size())) {
+        const auto found = std::ranges::find_if(options, [&](const Option& option) { return option.action == action; });
+        if (action && found == options.end()) throw std::invalid_argument("What was played is not possible in this position.");
+        if (action) played = static_cast<std::size_t>(found - options.begin());
         ending = std::ranges::count_if(options, [](const Option& option) { return !option.spends(); });
         sure = std::ranges::count_if(options, [](const Option& option) { return option.action.kind != Kind::ROLL; });
     }
@@ -99,6 +106,12 @@ struct Table {
     }
 };
 
+struct Result {
+    int depth = 0;  // Up to which every option was judged.
+    Table::Row options;
+};
+Result collect(const Table& table);
+
 // Scores options until it is told to stop.
 class Worker {
 public:
@@ -111,6 +124,28 @@ public:
         try {
             for (int depth = 1; depth <= DEEPEST; ++depth)
                 if (!work_through(depth)) return;
+        } catch (const Stopped&) {
+        }
+    }
+
+    // After a forced mate, everything else was judged from close by only. That will do for a
+    // list of the best, but not for judging what was played instead.
+    void look_deeper_at_played() {
+        const Option& option = options_[*table_.played];
+        int depth;
+        {
+            const std::lock_guard lock(table_.mutex);
+            if (is_mate(table_.latest(*table_.played, DEEPEST).score)) return;
+            depth = collect(table_).depth + 1;
+        }
+        try {
+            for (; depth <= DEEPEST && !option.draws; ++depth) {
+                const int score = option.spends() ? search_.score(option.after, depth, -INFINITE, INFINITE, 0)
+                                                  : -search_.score(option.after, depth - 1, -INFINITE, INFINITE, 1);
+                const std::lock_guard lock(table_.mutex);
+                table_.played_deeper.score = score;
+                if (is_mate(score)) return;
+            }
         } catch (const Stopped&) {
         }
     }
@@ -147,13 +182,14 @@ private:
             const Option& option = options_[number];
             double score = 0;
             if (option.spends()) score = after_spending(option.after, depth, before[number].score);
-            else if (!option.draws) score = after_action(option.after, depth, guess);
+            else if (!option.draws) score = after_action(option.after, depth, guess, number == table_.played);
             const std::lock_guard lock(table_.mutex);
             table_.write(depth, number, score, search_.favourite);
         }
     }
 
-    double after_action(const Position& after, int depth, int guess) {
+    double after_action(const Position& after, int depth, int guess, bool exact) {
+        if (exact) return -search_.score(after, depth - 1, -INFINITE, INFINITE, 1);
         const auto needed = [&] {
             const std::lock_guard lock(table_.mutex);
             return table_.third(depth);
@@ -229,11 +265,6 @@ private:
 
 // -- answers ------------------------------------------------------------------------
 
-struct Result {
-    int depth = 0;  // Up to which every option was judged.
-    Table::Row options;
-};
-
 // Compares options at the same depth, except that a forced mate holds at any depth.
 Result collect(const Table& table) {
     Result result{0, Table::Row(table.rows[0].size())};
@@ -249,7 +280,10 @@ Result collect(const Table& table) {
     return result;
 }
 
-// Scores are in 1/100 pawn, and mates in moves. Both are positive when White is better.
+double chance_with(double score) { return is_mate(score) ? score > 0 : chance_of(score); }
+
+// Scores are in 1/100 pawn, and mates in moves. Both are positive when White is better. The
+// chance is White's.
 std::string judged(double score, int sign) {
     std::ostringstream text;
     if (is_mate(score)) {
@@ -258,6 +292,7 @@ std::string judged(double score, int sign) {
     } else {
         text << R"("score": )" << sign * static_cast<int>(std::nearbyint(score)) << R"(, "mate": null)";
     }
+    text << R"(, "chance": )" << (sign > 0 ? chance_with(score) : 1 - chance_with(score));
     return text.str();
 }
 
@@ -268,8 +303,90 @@ std::string planned(const Play& play, const Board& board) {
     return text + '}';
 }
 
+// -- judging what was played --------------------------------------------------------------
+
+// What the player to move can win at most by capturing, in 1/100 pawn, if both sides only capture.
+int can_win(const Board& board, int alpha, int beta, int depth) {
+    int best = 0;
+    std::vector<std::pair<int, Action>> captures;
+    board.legal_moves([&](int from, int to, Piece promotion) {
+        const Piece taken = board.at[to] == NO_PIECE ? PAWN : board.at[to];
+        const int gain = PIECE_VALUES[taken] + (promotion == NO_PIECE ? 0 : PIECE_VALUES[promotion] - PIECE_VALUES[PAWN]);
+        captures.emplace_back(gain, Action::move(from, to, promotion));
+    }, board.colors[other(board.turn)]);
+    std::ranges::stable_sort(captures, std::greater{}, [&](const auto& capture) {
+        return 10 * capture.first - PIECE_VALUES[board.at[capture.second.from]];
+    });
+    for (const auto& [gain, move] : captures) {
+        alpha = std::max(alpha, best);
+        if (alpha >= beta || !depth) break;
+        Board after = board;
+        after.move(move.from, move.to, move.piece);
+        best = std::max(best, gain - can_win(after, gain - beta, gain - alpha, depth - 1));
+    }
+    return best;
+}
+
+// How much material ending the turn like this gives up. Negative if it wins some.
+int gives_up(const Option& option, const Board& before) {
+    int won = 0;
+    if (const Action move = option.action; move.kind == Kind::MOVE) {
+        const bool en_passant = before.at[move.from] == PAWN && before.at[move.to] == NO_PIECE && file_of(move.from) != file_of(move.to);
+        if (en_passant) won = PIECE_VALUES[PAWN];
+        else if (before.at[move.to] != NO_PIECE) won = PIECE_VALUES[before.at[move.to]];
+        if (move.piece != NO_PIECE) won += PIECE_VALUES[move.piece] - PIECE_VALUES[PAWN];
+    }
+    return can_win(option.after.state.board, -INFINITE, INFINITE, 12) - won;
+}
+
+// Giving up at least a knight for a pawn, or a rook for a bishop, when there was no need to.
+bool is_sacrifice(const std::vector<Option>& options, std::size_t played, std::size_t ending, const Board& before) {
+    if (played >= ending || gives_up(options[played], before) < 150) return false;
+    for (std::size_t n = 0; n < ending; ++n)
+        if (gives_up(options[n], before) < 50) return true;
+    return false;
+}
+
+// All chances here are those of the player to move. They are averaged over the odds for rolling.
+//     best        with the best decision
+//     played      with what was played
+//     second      with the best other way to end the turn, if that is what was played and there is one
+//     luck        for a roll: how much better than average the piece was
+//     sacrifice   see above
+//     obvious     whether it simply captures something, for a gain of a pawn or more
+//     forced      whether there was nothing else to do
+std::string verdict(const Result& result, std::size_t played, const std::vector<Option>& options, std::size_t ending, const Board& board) {
+    double best = 0, second = -1, average = 0, odds = 0;
+    for (std::size_t n = 0; n < options.size(); ++n) {
+        const double score = result.options[n].score;
+        if (!known(score)) return "null";
+        const double chance = chance_with(score);
+        if (options[n].action.kind == Kind::ROLL) {
+            average += rules::ROLL_WEIGHTS[options[n].action.piece] * chance;
+            odds += rules::ROLL_WEIGHTS[options[n].action.piece];
+        } else {
+            best = std::max(best, chance);
+            if (n < ending && n != played) second = std::max(second, chance);
+        }
+    }
+    if (odds > 0) best = std::max(best, average /= odds);
+    const double outcome = chance_with(result.options[played].score);
+    const bool rolled = options[played].action.kind == Kind::ROLL;
+    std::ostringstream text;
+    text << R"({"best": )" << best << R"(, "played": )" << (rolled ? average : outcome) << R"(, "second": )";
+    if (played < ending && second >= 0) text << second;
+    else text << "null";
+    text << R"(, "luck": )";
+    if (rolled) text << outcome - average;
+    else text << "null";
+    text << R"(, "sacrifice": )" << (is_sacrifice(options, played, ending, board) ? "true" : "false")
+         << R"(, "obvious": )" << (played < ending && gives_up(options[played], board) <= -PIECE_VALUES[PAWN] ? "true" : "false")
+         << R"(, "forced": )" << (options.size() == 1 ? "true" : "false") << '}';
+    return text.str();
+}
+
 std::string answer(const Table& table, const std::vector<Option>& options, const State& state) {
-    const Result result = collect(table);
+    Result result = collect(table);
     const Board& board = state.board;
     const int sign = board.turn == WHITE ? 1 : -1;
 
@@ -310,7 +427,10 @@ std::string answer(const Table& table, const std::vector<Option>& options, const
         text += (n ? ", {" : "{") + described(option.action, board) + R"(, "draws": )" + (option.draws ? "true" : "false") +
                 ", " + judged(ranked[n].first, sign) + '}';
     }
-    return text + "]}";
+    text += "]";
+    if (known(table.played_deeper.score)) result.options[*table.played].score = table.played_deeper.score;
+    if (table.played) text += R"(, "verdict": )" + verdict(result, *table.played, options, table.ending, board);
+    return text + "}";
 }
 
 void analyse(const Question& question) {
@@ -319,7 +439,7 @@ void analyse(const Question& question) {
     const std::vector<Option> options = options_in(question);
     if (options.empty()) throw std::invalid_argument("The game is over in this position.");
 
-    Table table(options);
+    Table table(options, question.played);
     Memory memory(MEMORY);
     std::atomic<bool> stop = false;
     std::mutex mutex;
@@ -327,8 +447,10 @@ void analyse(const Question& question) {
     int running = question.threads;
     std::vector<std::jthread> threads;
     for (int n = 0; n < question.threads; ++n)
-        threads.emplace_back([&] {
-            Worker(table, options, memory, stop, question.state.board).run();
+        threads.emplace_back([&, n] {
+            Worker worker(table, options, memory, stop, question.state.board);
+            worker.run();
+            if (n == 0 && table.played && *table.played < table.sure) worker.look_deeper_at_played();
             const std::lock_guard lock(mutex);
             if (--running == 0) finished.notify_one();
         });
@@ -341,16 +463,18 @@ void analyse(const Question& question) {
     };
     const auto is_settled = [&] {
         const std::lock_guard lock(table.mutex);
-        return collect(table).depth >= table.mates_row;
+        return !table.played && collect(table).depth >= table.mates_row;
     };
     const auto has_answer = [&] {
         const std::lock_guard lock(table.mutex);
         return collect(table).depth > 0;
     };
-    while (Clock::now() < deadline && !is_settled()) {
+    // Without a first answer there is nothing to judge by, so that takes as long as it takes.
+    while ((Clock::now() < deadline && !is_settled()) || (table.played && !has_answer())) {
         {
             std::unique_lock lock(mutex);
-            const auto soon = std::min(Clock::now() + std::chrono::milliseconds(50), deadline);
+            auto soon = Clock::now() + std::chrono::milliseconds(50);
+            if (Clock::now() < deadline) soon = std::min(soon, deadline);
             if (finished.wait_until(lock, soon, [&] { return running == 0; })) break;
         }
         if (Clock::now() - started >= FIRST_ANSWER && has_answer()) give();

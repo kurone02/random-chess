@@ -21,6 +21,9 @@ constexpr std::pair<int, double> INCOME[]{{1, 0.84}, {4, 0.12}, {6, 0.04}};  // 
 constexpr int MOST_POINTS = 60;  // More than this counts as this.
 constexpr int MOST_PLANNED = 3;  // Pieces in hand that the plan for the future keeps apart.
 
+// With this score, a player wins 73% against an equal one. Fitted to games between bots, see `chance_of`.
+constexpr double CHANCE_SCALE = 350;
+
 // Without the pawn that a placed piece normally replaces.
 double net_value(int piece) { return PIECE_VALUES[piece] - PIECE_VALUES[PAWN]; }
 
@@ -163,5 +166,7 @@ int Position::judge() const {
     return (board.turn == WHITE ? white : -white) + worth_in_hand(state, board.turn, true) -
            worth_in_hand(state, other(board.turn), false);
 }
+
+double chance_of(double score) { return 1 / (1 + std::exp(-score / CHANCE_SCALE)); }
 
 }  // namespace engine

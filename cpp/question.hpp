@@ -2,6 +2,7 @@
 #pragma once
 
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@ struct Question {
     double seconds = 1;
     int threads = 1;
     std::string level;  // Only for bots.
+    std::optional<Action> played;  // Only for analysis: to be judged as well.
     std::uint64_t seed = 0;  // Only for bots: the same seed gives the same choices, if time does not matter.
 };
 
@@ -25,6 +27,7 @@ struct Question {
 //     earlier <first four fields of the FEN>         once per position that could come up again
 //     seconds <how long to think>
 //     threads <how many>
+//     played move <UCI> | place <piece> <square> | buy <piece> | roll <piece that came up>
 //     level <of the bot>
 //     seed <number>
 // Throws std::invalid_argument for anything else.
@@ -42,7 +45,7 @@ struct Option {
 // an option for every piece that a roll may bring.
 std::vector<Option> options_in(const Question& question);
 
-// The inside of a JSON object. With the board, it includes what placing a piece costs.
+// The inside of a JSON object. With the board, it includes the notation and what placing costs.
 std::string described(Action action);
 std::string described(Action action, const Board& board);
 

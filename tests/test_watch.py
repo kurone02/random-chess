@@ -12,6 +12,7 @@ from test_bot_matches import set_game, start, stored_game
 
 from backend import db, matches, watch
 from backend.app import app
+from backend.explore import Spot, game_at
 from backend.game import START_FEN, Game
 from backend.matches import snapshot
 
@@ -157,8 +158,9 @@ def test_replay_shows_every_action_and_anyone_can_analyze_it(match, player):
     steps = replay["steps"]
     assert [step.get("action", {}).get("type") for step in steps] == [None, "roll", "move", "move"]
     assert steps[0]["fen"] == START_FEN and steps[0]["points"] == {"w": 7, "b": 6}
+    assert steps[1]["action"]["notation"] == "🎲" + steps[1]["action"]["piece"].upper()
     assert steps[1]["by"] == "w" and steps[1]["pockets"]["w"][steps[1]["action"]["piece"]] == 1
-    assert steps[3]["action"] == move("e7e5") and steps[3]["last_move"] == ["e7", "e5"]
+    assert steps[3]["action"] == {**move("e7e5"), "notation": "e5"} and steps[3]["last_move"] == ["e7", "e5"]
 
     fan = player("fan")
     for step in (0, 1, 3, None):
@@ -188,7 +190,7 @@ def test_repetitions_are_judged_with_what_came_before():
     for uci in ("d1c1", "d8c8", "c1d1"):
         game.move(game.turn, uci)
         steps.append({**snapshot(game), "action": move(uci)})
-    assert watch._finished_position(steps, 3)["positions"] == game.positions
+    assert game_at(steps, Spot(step=3)).positions == game.positions
 
 
 def test_asking_again_drops_the_previous_question(match, monkeypatch):

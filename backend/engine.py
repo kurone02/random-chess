@@ -44,6 +44,12 @@ def question(
     return "\n".join([*lines, *(f"{name} {value}" for name, value in others.items()), ""])
 
 
+def played(action: dict) -> str:
+    """An action for the question, to have it compared with the best one."""
+    names = {"move": ("uci",), "place": ("piece", "square")}.get(action["type"], ("piece",))
+    return " ".join([action["type"], *(action[name] for name in names)])
+
+
 def bot_question(
     fen: str, pocket: dict[str, int], positions: list[str], level: str, seconds: float, seed: int, points: int,
 ) -> str:  # fmt: skip

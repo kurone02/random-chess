@@ -101,6 +101,54 @@ std::string_view describe(Outcome outcome) {
     return "";
 }
 
+// -- how it is written down ------------------------------------------------------------
+
+namespace {
+
+std::string capital(Piece piece) { return {static_cast<char>(PIECE_LETTERS[piece] - 'a' + 'A')}; }
+
+// What tells this piece apart from others of its kind that could go to the same square.
+std::string origin(const Board& board, Action move) {
+    bool others = false, same_file = false, same_rank = false;
+    board.legal_moves([&](int from, int to, Piece) {
+        if (from == move.from || to != move.to || board.at[from] != board.at[move.from]) return;
+        others = true;
+        same_file |= file_of(from) == file_of(move.from);
+        same_rank |= rank_of(from) == rank_of(move.from);
+    });
+    const std::string square = square_name(move.from);
+    if (!others) return "";
+    if (!same_file) return square.substr(0, 1);
+    return same_rank ? square : square.substr(1);
+}
+
+}  // namespace
+
+std::string notation(const Board& board, Action action) {
+    if (action.kind == Kind::ROLL) return "🎲" + (action.piece == NO_PIECE ? "" : capital(action.piece));
+    if (action.kind == Kind::BUY) return "$" + capital(action.piece);
+    std::string text;
+    if (action.kind == Kind::PLACE) {
+        text = capital(action.piece) + "@";
+    } else {
+        const Piece piece = board.at[action.from];
+        const bool captures = board.at[action.to] != NO_PIECE || (piece == PAWN && file_of(action.from) != file_of(action.to));
+        if (piece != PAWN) text = capital(piece) + (piece == KING ? "" : origin(board, action));
+        else if (captures) text = square_name(action.from).substr(0, 1);
+        if (captures) text += "x";
+    }
+    text += square_name(action.to);
+    State after{board};
+    if (action.kind == Kind::MOVE) {
+        if (action.piece != NO_PIECE) text += "=" + capital(action.piece);
+        after.board.move(action.from, action.to, action.piece);
+    } else {
+        after.board.place(action.to, action.piece);
+    }
+    if (after.board.is_check()) text += outcome(after) == Outcome::CHECKMATE ? "#" : "+";
+    return text;
+}
+
 // -- a whole game ---------------------------------------------------------------------
 
 namespace {
@@ -129,8 +177,7 @@ void Game::require_playing() const {
     if (result != Outcome::PLAYING) throw IllegalAction("The game is over.");
 }
 
-void Game::move(std::string_view text) {
-    require_playing();
+Action Game::read_move(std::string_view text) const {
     const bool promotes = text.size() == 5;
     const Piece promotion = promotes ? parse_piece(text.substr(4)) : NO_PIECE;
     const int from = parse_square(text.substr(0, 2));
@@ -142,7 +189,23 @@ void Game::move(std::string_view text) {
     Actions moves;
     add_moves(state, moves);
     if (std::ranges::find(moves, wanted) == moves.end()) throw IllegalAction("That move is not legal.");
-    finish_turn(wanted);
+    return wanted;
+}
+
+void Game::move(std::string_view uci) {
+    require_playing();
+    finish_turn(read_move(uci));
+}
+
+std::string Game::notation(std::string_view kind, std::string_view letter, std::string_view target) const {
+    if (kind == "move") return rules::notation(state.board, read_move(target));
+    const Piece piece = parse_piece(letter);
+    if (piece == NO_PIECE || piece == PAWN || piece == KING) throw IllegalAction("There is no such piece.");
+    if (kind == "roll") return rules::notation(state.board, Action::roll(piece));
+    if (kind == "buy") return rules::notation(state.board, Action::buy(piece));
+    const int square = parse_square(target);
+    if (kind != "place" || square == NO_SQUARE) throw IllegalAction("Unknown action.");
+    return rules::notation(state.board, Action::place(piece, square));
 }
 
 void Game::place(std::string_view letter, std::string_view name) {

@@ -12,22 +12,21 @@ function scoreText({ score, mate, draws }) {
 
 /** White's share of the bar grows as White does better. White is on the side it plays from. */
 export function EvaluationBar({ color, value, result }) {
-  let forWhite = 0; // In 1/100 pawn.
+  let share = 0.5;
   let text = '';
   if (result) {
-    forWhite = { w: Infinity, b: -Infinity }[result.winner] ?? 0;
+    share = { w: 1, b: 0 }[result.winner] ?? 0.5;
     text = { w: '1–0', b: '0–1' }[result.winner] ?? '½';
   } else if (value) {
-    forWhite = value.mate === null ? value.score : value.mate * Infinity;
+    share = value.chance;
     text = value.mate === null ? pawns(value.score) : `M${Math.abs(value.mate)}`;
   }
-  const share = 50 + 50 * Math.tanh(forWhite / 800);
   const [whiteEdge, blackEdge] = color === 'w' ? ['bottom', 'top'] : ['top', 'bottom'];
-  const label = text ? `Evaluation: ${text} for ${forWhite < 0 ? 'Black' : 'White'}` : 'No evaluation yet';
+  const label = text ? `Evaluation: ${text} for ${share < 0.5 ? 'Black' : 'White'}` : 'No evaluation yet';
   return (
     <div className="evaluation" role="img" aria-label={label}>
-      <i style={{ [whiteEdge]: 0, height: `${share}%` }} />
-      <span style={forWhite < 0 ? { [blackEdge]: 0, color: '#eeeeea' } : { [whiteEdge]: 0, color: '#171614' }}>{text}</span>
+      <i style={{ [whiteEdge]: 0, height: `${100 * share}%` }} />
+      <span style={share < 0.5 ? { [blackEdge]: 0, color: '#eeeeea' } : { [whiteEdge]: 0, color: '#171614' }}>{text}</span>
     </div>
   );
 }
@@ -38,36 +37,33 @@ function MateNote({ mate }) {
 }
 
 /** What to do with the turn after getting a piece. */
-function plan(action, got, position) {
-  if (action.type === 'move') return describe(action, position);
-  const fee = action.fee ? ` (${action.fee} points)` : '';
-  if (action.buy) return `Also buy a ${NAMES[action.piece]}, place it on ${action.square}${fee}`;
-  return `Place ${action.piece === got ? 'it' : `the ${NAMES[action.piece]}`} on ${action.square}${fee}`;
-}
+const plan = (action) => (action.buy ? `$${action.piece.toUpperCase()} ${action.notation}` : action.notation);
 
 /** What to spend points on, and what to do with the turn after that. */
-function Spending({ spend, score, position }) {
+function Spending({ spend, score, onPlay }) {
   const rolls = spend.type === 'roll';
   return (
     <div className="advice">
       <p>
         <strong>{rolls ? 'Roll a piece first' : `Buy a ${NAMES[spend.piece]} first`} ({score}).</strong>{' '}
-        {rolls ? 'Then, if you get a:' : `Then: ${plan(spend.then, spend.piece, position)}.`}
+        {rolls ? 'Then, if you get a:' : <>Then: <b>{plan(spend.then)}</b></>}
       </p>
-      {rolls && (
+      {rolls ? (
         <ul>
           {POCKET_ORDER.map((piece) => (
-            <li key={piece}><span>{NAMES[piece]}</span><span>{plan(spend.then[piece], piece, position)}</span></li>
+            <li key={piece}><span>{NAMES[piece]}</span><b>{plan(spend.then[piece])}</b></li>
           ))}
         </ul>
-      )}
+      ) : onPlay && <button onClick={() => onPlay({ type: 'buy', piece: spend.piece })}>Buy it</button>}
       <p>Without that:</p>
     </div>
   );
 }
 
-export default function Analysis({ analysis, position, note, idle }) {
+/** `onPlay` is for places where a suggestion can be tried out. */
+export default function Analysis({ analysis, position, note, idle, onPlay }) {
   const { on, toggle, answer, thinking, error } = analysis;
+  const written = (option) => <><b>{option.notation}</b> <span className="muted">{describe(option, position)}</span></>;
   return (
     <div className="analysis">
       <button aria-pressed={on} onClick={toggle}>{on ? 'Turn analysis off' : 'Turn analysis on'}</button>
@@ -78,11 +74,13 @@ export default function Analysis({ analysis, position, note, idle }) {
       {answer && (
         <>
           {answer.mate !== null && <MateNote mate={answer.mate} />}
-          {answer.spend && <Spending spend={answer.spend} score={scoreText(answer)} position={position} />}
+          {answer.spend && <Spending spend={answer.spend} score={scoreText(answer)} onPlay={onPlay} />}
           <ol>
             {answer.best.map((option) => (
               <li key={option.uci ?? option.piece + option.square}>
-                <span>{describe(option, position)}</span>
+                {onPlay
+                  ? <button title="Play this" onClick={() => onPlay(option)}>{written(option)}</button>
+                  : <span>{written(option)}</span>}
                 <span>{scoreText(option)}</span>
               </li>
             ))}

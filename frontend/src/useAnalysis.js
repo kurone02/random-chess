@@ -8,9 +8,10 @@ const PAUSE_MS = 250; // Do not ask about positions that someone only steps past
  * looks further ahead, until its time is up or another position is shown.
  *
  * `situation` identifies the position with everything that matters for it. `wanted` says
- * whether there is anything to ask right now.
+ * whether there is anything to ask right now. In a finished match, `step` is which position,
+ * and `line` what is played from there.
  */
-export function useAnalysis({ code, situation, wanted, step = null }) {
+export function useAnalysis({ code, situation, wanted, step = null, line = [] }) {
   const [on, setOn] = useState(false);
   const [answers, setAnswers] = useState({}); // By situation. `done` once it will not get better.
   const [latest, setLatest] = useState(null); // Stays up while the next one is worked out.
@@ -32,7 +33,7 @@ export function useAnalysis({ code, situation, wanted, step = null }) {
     };
     setFailure(null);
     const timer = setTimeout(() => {
-      apiStream(`/matches/${code}/analysis`, { method: 'POST', body: { step }, signal: stop.signal }, (answer) => {
+      apiStream(`/matches/${code}/analysis`, { method: 'POST', body: { step, line }, signal: stop.signal }, (answer) => {
         // When coming back to a position, the first answers are behind what was already known.
         if (!best || answer.depth >= best.depth || answer.mate !== null) keep(answer);
       }).then(
@@ -44,7 +45,7 @@ export function useAnalysis({ code, situation, wanted, step = null }) {
       stop.abort();
       clearTimeout(timer);
     };
-  }, [on, wanted, situation, code, step]);
+  }, [on, wanted, situation, code]); // The situation covers the step and the line.
 
   const answer = on && wanted ? answers[situation] ?? null : null;
   const error = on && wanted && failure?.situation === situation ? failure.message : null;

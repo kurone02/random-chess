@@ -159,7 +159,7 @@ th:nth-child(2), td:nth-child(2) { text-align: left; width: 50%; }
 .game { display: grid; gap: 1.5rem; justify-content: center; }
 .board-column { width: min(100%, 100dvh - 15.5rem); min-width: min(100%, 17rem); margin: 0 auto; }
 .board-row { display: flex; gap: 0.5rem; }
-.board { flex: 1; min-width: 0; border-radius: 6px; overflow: hidden; }
+.board { position: relative; flex: 1; min-width: 0; border-radius: 6px; overflow: hidden; }
 .evaluation { position: relative; width: 1.75rem; border-radius: 5px; overflow: hidden; background: #171614; }
 .evaluation i { position: absolute; inset-inline: 0; background: #eeeeea; transition: height 400ms ease-out; }
 .evaluation span { position: absolute; inset-inline: 0; text-align: center; font-size: 0.72rem; font-weight: 700; line-height: 1.6; }
@@ -167,6 +167,9 @@ th:nth-child(2), td:nth-child(2) { text-align: left; width: 50%; }
 .analysis :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
 .analysis li { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.15rem 0; }
 .analysis ol li:first-child { font-weight: 700; }
+.analysis li button { padding: 0; background: none; box-shadow: none; font-weight: inherit; text-align: left; }
+.analysis li button:hover b { text-decoration: underline; }
+.analysis li .muted { font-weight: 400; }
 .advice { display: grid; gap: 0.35rem; }
 .advice p { margin: 0; }
 .analysis li span:last-child { font-variant-numeric: tabular-nums; }
@@ -175,11 +178,30 @@ th:nth-child(2), td:nth-child(2) { text-align: left; width: 50%; }
 .steps { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 .steps button { flex: 1; padding: 0.4rem; font-size: 1.25rem; line-height: 1.2; }
 .steps .flip { font-size: 1rem; }
-.moves { position: relative; margin: 0; padding: 0; list-style: none; max-height: 16rem; overflow-y: auto; }
-.moves button { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.25rem 0.5rem; background: none; box-shadow: none; border-radius: 5px; font-weight: 400; text-align: left; }
+.moves { max-height: 18rem; overflow-y: auto; font-size: 0.925rem; }
+.moves button { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.3rem; background: none; box-shadow: none; border-radius: 5px; font-weight: 600; white-space: nowrap; }
 .moves button:hover { background: var(--raised-low); }
-.moves button[aria-current] { background: var(--raised); font-weight: 700; }
-.moves .disc { flex: none; width: 0.75rem; height: 0.75rem; }
+.moves button[aria-current] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--green); }
+.moves .turns { display: grid; grid-template-columns: 2.1rem 1fr 1fr; align-items: baseline; padding: 0.1rem 0; }
+.moves > :nth-child(even) .turns { background: rgb(255 255 255 / 0.03); }
+.moves .number { color: var(--muted); font-variant-numeric: tabular-nums; }
+.branch { margin: 0.15rem 0 0.35rem 1rem; padding-left: 0.6rem; border-left: 2px solid var(--green); }
+.branch .number { margin: 0 0.1rem 0 0.35rem; }
+.branch button { font-weight: 400; }
+.branch .remove { color: var(--muted); }
+.legend { font-size: 0.8rem; }
+.rating { display: inline-grid; place-items: center; flex: none; width: 1.25rem; height: 1.25rem; border-radius: 50%; color: #fff; font-size: 0.7rem; font-weight: 800; line-height: 1; letter-spacing: -0.03em; }
+.rated { display: flex; gap: 0.6rem; align-items: flex-start; }
+.badge { position: absolute; width: 12.5%; aspect-ratio: 1; container-type: inline-size; pointer-events: none; z-index: 5; }
+.badge .rating { position: absolute; top: 3%; right: 3%; width: 40cqw; height: 40cqw; font-size: 23cqw; box-shadow: 0 1px 3px rgb(0 0 0 / 0.5); }
+.review { display: grid; gap: 0.6rem; }
+.review table { font-size: 0.925rem; }
+.review :is(th, td) { width: auto; padding: 0.15rem 0.25rem; border: 0; text-align: right; }
+.review tbody th { text-align: left; color: var(--text); font-weight: 400; }
+.review tbody .rating { margin-right: 0.35rem; }
+.try { display: grid; gap: 0.6rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.try .pocket button { padding: 0.15rem; }
+.try .pocket button svg { max-width: 2.25rem; }
 .player { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.25rem; }
 .disc { width: 0.95rem; height: 0.95rem; border-radius: 50%; border: 2px solid var(--muted); }
 .disc.w { background: #fff; }
@@ -228,6 +250,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 @media (min-width: 52rem) {
   .home { grid-template-columns: 1.1fr 1fr; gap: 4rem; padding-top: 3.5rem; }
   .game { grid-template-columns: minmax(0, 42rem) 18rem; }
+  .game.reviewing { grid-template-columns: minmax(0, 42rem) 22rem; }
   .panel { margin-top: 2.5rem; align-self: start; }
 }
 @media (prefers-reduced-motion: reduce) {
