@@ -10,3 +10,10 @@ frontend/dist/
 
 # Local game data
 /data/
+
+# Secrets and databases
+.env
+.env.*
+*.pem
+*.key
+*.sqlite3
