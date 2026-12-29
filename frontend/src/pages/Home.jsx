@@ -10,6 +10,7 @@ const OPPONENTS = [
   { bot: 'easy', name: 'Easy bot' },
   { bot: 'medium', name: 'Medium bot' },
   { bot: 'hard', name: 'Hard bot' },
+  { bot: 'impossible', name: 'Impossible bot' },
 ];
 
 function Choice({ legend, name, options, value, onChange }) {

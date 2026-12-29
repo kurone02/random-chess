@@ -4,17 +4,18 @@ Online two-player chess where you start with a king, a queen and fourteen pawns,
 
 ## Run it
 
-You need [uv](https://docs.astral.sh/uv/) and Node.js 22 or newer.
+You need [uv](https://docs.astral.sh/uv/), Node.js 22 or newer, CMake and a C++20 compiler (on Ubuntu: `sudo apt install cmake g++`).
 
 ```
 uv run start.py
 ```
 
-Then open http://localhost:8000. The first run installs everything and builds the frontend; later runs only rebuild it when it changed. The one server handles the page, the API and the live connections.
+Then open http://localhost:8000. The first run installs and builds everything; later runs only rebuild what changed. The one server handles the page, the API and the live connections.
 
 | Option | What it does |
 |---|---|
-| `--dev` | Rebuild the frontend and restart the server when files change (reload the page yourself) |
+| `--dev` | Rebuild the frontend and restart the server when files change (reload the page yourself). After a change in `cpp/`, start it again |
+| `--build` | Only build, for a server that is started another way, such as by systemd |
 | `--host 0.0.0.0` | Let other devices on your network connect |
 | `--port 9000` | Use another port |
 
@@ -45,13 +46,13 @@ Wrong passwords are limited to 20 per address and 100 per account in 15 minutes,
 - **Analysis** gives an evaluation bar, the best three options, whether to spend points first and where to put a piece you get that way. The first answer comes after about a second and gets better for up to 30 seconds. Everyone who is signed in can use it on finished matches. On live matches only analysts can, and they also see what both players have in hand, so only appoint people you trust not to pass that on.
 - Analysts cannot analyze their own match against a person. Against a bot they can, but then the match does not count for the bot leaderboards and nobody else can see it.
 
-The analysis engine in `backend/analysis.py` is separate from the bots. It knows both players' points and pieces, considers placing and buying for both sides, averages over what a roll may bring, and thinks for up to 30 seconds on up to 8 processor cores. It stops as soon as nobody is looking at that position anymore. When more people ask than there is room for, everyone gets at least 3 seconds. Both times are at the top of `backend/watch.py`. "M3" means mate in 3 moves, whatever the other side places, buys or rolls. The evaluation of other positions is an estimate.
+The analysis engine is in `cpp/`. It knows both players' points and pieces, considers placing and buying for both sides, averages over what a roll may bring, and thinks for up to 30 seconds on up to 8 processor cores. It stops as soon as nobody is looking at that position anymore. When more people ask than there is room for, everyone gets at least 3 seconds. Both times are at the top of `backend/watch.py`. "M3" means mate in 3 moves, whatever the other side places, buys or rolls. The evaluation of other positions is an estimate.
 
 ## Playing a bot
 
-Pick Easy, Medium or Hard in the lobby, and which color you want. The bot plays under the same rules and clock as you, does not see your points or rolled pieces, and bot matches do not change ratings. They count for the bot leaderboards instead, one per level: a win is 1 point and a draw half a point, divided by the number of games. Players are ranked after 5 games against that bot.
+Pick Easy, Medium, Hard or Impossible in the lobby, and which color you want. The bot plays under the same rules and clock as you, does not see your points or rolled pieces, and bot matches do not change ratings. They count for the bot leaderboards instead, one per level: a win is 1 point and a draw half a point, divided by the number of games. Players are ranked after 5 games against that bot.
 
-It lives in `backend/bot.py`: an alpha-beta search over moves and placements. When to roll, buy or save is decided in `backend/spending.py`, which weighs every order of spending and what waiting costs. Easy looks 1 turn ahead with deliberate mistakes, Medium looks 2 turns ahead, and Hard looks as far as it can in 1 second. If you change the piece prices, odds or capture points in `backend/game.py`, the bots follow. They rarely buy a queen, because they value several smaller pieces now over one queen later.
+The bots are in `cpp/bot.cpp` and use the same engine as the analysis, but are only told what they have themselves. Easy looks 1 turn ahead with deliberate mistakes, Medium looks 2 turns ahead, Hard looks at 15,000 positions, and Impossible looks as far as it can in 1 second. The levels are a small table at the top of that file. At most half of the processor cores are used by bots at the same time; when more have to think, they wait for each other.
 
 ## Rules
 
@@ -66,17 +67,16 @@ It lives in `backend/bot.py`: an alpha-beta search over moves and placements. Wh
 - Running out of time loses, or draws if the opponent has too little material left to ever mate.
 - All other chess rules apply. There is no castling. Draws are judged by the pieces on the board, so points and pieces in hand do not prevent a stalemate or a draw by insufficient material.
 
-To change the rules, start with the constants at the top of `backend/game.py`.
+To change the rules, start with the constants at the top of `cpp/rules.hpp`, then run `uv run start.py` again. The server, the bots and the analysis all follow. The texts on the website do not: they are in `frontend/src/pages/Home.jsx`.
 
 ## Code
 
 | Path | What it holds |
 |---|---|
-| `backend/game.py` | The rules, with no web or storage code |
-| `backend/bot.py` | How the bot chooses what to do on the board |
-| `backend/analysis.py` | The engine for analyzing positions |
+| `cpp/` | The rules, the bots and the analysis engine in C++, see below |
+| `backend/engine.py` | Loads the C++ rules, and says how to ask the C++ programs |
+| `backend/game.py` | A game as the server keeps it: storage, drawing lots, resigning and clocks |
 | `backend/watch.py` | Live matches, replays and who may analyze what |
-| `backend/spending.py` | How the bot decides to roll, buy or save |
 | `backend/matches.py` | Creating, joining and playing matches, ratings, clocks, live updates, running the bots |
 | `backend/players.py` | Leaderboards and player profiles |
 | `backend/auth.py` | Accounts and sessions |
@@ -91,3 +91,28 @@ Live connections and clock timers are tracked in memory, so run a single server 
 ```
 uv run pytest
 ```
+
+## The C++ part
+
+The rules are in C++ so that the bots and the analysis can look far ahead with them. The server uses the same rules, as a Python module, so **every rule is written down only once**, in `cpp/rules.hpp` and `cpp/rules.cpp`.
+
+`uv run start.py --build` builds everything the first time. After that, this is enough when only `cpp/` changed:
+
+```
+cmake --build cpp/build
+```
+
+Then restart the server. The tests need the C++ part to be built too. For the ordinary chess part of the rules, they compare it with the independent `python-chess` library.
+
+| Path | What it holds |
+|---|---|
+| `cpp/rules.hpp`, `cpp/rules.cpp` | What is special about this game: prices, odds, what players may do, when it ends |
+| `cpp/board.hpp`, `cpp/board.cpp` | The ordinary chess part |
+| `cpp/judgement.hpp`, `cpp/judgement.cpp` | What a position is worth without looking ahead |
+| `cpp/search.hpp`, `cpp/search.cpp` | Looking ahead |
+| `cpp/question.hpp`, `cpp/question.cpp` | What both programs are asked |
+| `cpp/analysis.cpp` | The analysis: divides the work between threads and prints the answers |
+| `cpp/bot.cpp` | The bots |
+| `cpp/python.cpp` | Makes the rules usable from Python |
+
+To have memory or threading mistakes in the programs reported, build them in another folder with `uv run cmake -S cpp -B <folder> -DSANITIZE=address,undefined` (or `thread`).

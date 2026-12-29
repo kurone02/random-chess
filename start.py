@@ -1,7 +1,8 @@
-"""Build the frontend if it changed, then serve it and the API from one address.
+"""Build the frontend and the C++ part if they changed, then serve the game from one address.
 
     uv run start.py          play
-    uv run start.py --dev    rebuild and restart whenever a file changes
+    uv run start.py --dev    rebuild and restart whenever a file changes, except in cpp/
+    uv run start.py --build  only build
 """
 
 from __future__ import annotations
@@ -10,12 +11,14 @@ import argparse
 import shutil
 import subprocess
 import sys
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import uvicorn
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
+CPP = ROOT / "cpp"
 
 
 def newest(*paths: Path) -> float:
@@ -38,20 +41,38 @@ def prepare_frontend(npm: str) -> None:
         subprocess.run([npm, "run", "build"], cwd=FRONTEND, check=True)
 
 
+def prepare_cpp() -> None:
+    build = CPP / "build"
+    built = build / f"rules{EXTENSION_SUFFIXES[0]}"  # Python only loads modules that were built for its version.
+    if built.exists() and built.stat().st_mtime >= newest(*CPP.glob("*.?pp"), CPP / "CMakeLists.txt"):
+        return
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        sys.exit("CMake was not found. Install it and a C++20 compiler, then try again.")
+    print("Building the C++ part...")
+    subprocess.run([cmake, "-S", CPP, "-B", build, f"-DPython_EXECUTABLE={sys.executable}"], check=True)
+    subprocess.run([cmake, "--build", build, "--parallel"], check=True)
+    built.touch()  # It may not have been affected by what changed.
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Random Chess.")
     parser.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to let other devices connect")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--dev", action="store_true", help="rebuild and restart on changes")
+    parser.add_argument("--build", action="store_true", help="only build, for a server that is started another way")
     args = parser.parse_args()
 
     npm = shutil.which("npm")
     if npm is None:
         sys.exit("npm was not found. Install Node.js 22 or newer, then try again.")
     try:
+        prepare_cpp()
         prepare_frontend(npm)
     except subprocess.CalledProcessError as error:
-        sys.exit(f"Could not prepare the frontend (exit code {error.returncode}). See the output above.")
+        sys.exit(f"Building failed (exit code {error.returncode}). See the output above.")
+    if args.build:
+        return
 
     watcher = subprocess.Popen([npm, "run", "watch"], cwd=FRONTEND) if args.dev else None
     try:

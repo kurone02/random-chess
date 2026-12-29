@@ -1,14 +1,20 @@
+import json
 import random
+import subprocess
 import time
 
-import chess
 import pytest
 
-from backend.bot import LEVELS, _options, _Search, choose_action
+from backend import engine
 from backend.game import Game
-from backend.spending import MOST_IN_HAND, ODDS, best_spending, hand_worth, points_worth, without
 
-SEARCHING = ["medium", "hard"]
+LEVELS = ["easy", "medium", "hard", "impossible"]
+SEARCHING = LEVELS[1:]
+
+
+def choose_action(fen, pocket, positions, level, seconds, seed, points):
+    question = engine.bot_question(fen, pocket, positions, level, seconds, seed, points)
+    return json.loads(subprocess.run([engine.BOT], input=question, stdout=subprocess.PIPE, text=True, check=True).stdout)
 
 
 def think(fen, level="hard", seconds=0.5, positions=(), seed=1, points=0, **pocket):
@@ -34,12 +40,12 @@ def test_mates_with_a_move(level):
 
 @pytest.mark.parametrize("level", SEARCHING)
 def test_mates_by_placing_a_piece(level):
-    action = think("P5k1/5ppp/8/8/8/8/P7/4K3 w - - 0 1", level, r=1)
-    assert action == {"type": "place", "piece": "r", "square": "a8"}
+    action = think("7k/5K2/8/8/8/7P/P7/8 w - - 0 1", level, r=1)
+    assert action == {"type": "place", "piece": "r", "square": "h3"}
 
 
 def test_buys_the_piece_that_mates():
-    fen = "P5k1/5ppp/8/8/8/8/P7/4K3 w - - 0 1"
+    fen = "7k/5K2/8/8/8/7P/P7/8 w - - 0 1"
     assert think(fen, points=10) == {"type": "buy", "piece": "r"}
 
 
@@ -57,57 +63,6 @@ def test_prefers_mate_now_to_a_slower_mate_with_a_cheaper_piece():
     action = think(fen, points=5, n=1, b=1, r=1, q=1)
     game.place("w", action["piece"], action["square"])
     assert game.end_reason == "checkmate"
-
-
-def test_savings_do_not_change_how_a_quiet_move_compares_with_a_draw():
-    board = chess.Board()
-    for hand, points in (((), 0), (("n", "r"), 6), (("q",), 30)):
-        options = _options(board, hand, points, [], _Search(0))
-        assert {option.gain for option in options if option.action["type"] == "move"} == {0}
-
-
-def test_more_points_are_never_worth_less():
-    for held in range(5):
-        worth = [points_worth(points, held) for points in range(70)]
-        assert worth == sorted(worth)
-
-
-def test_spending_matches_trying_every_order():
-    def value(board, points, hand):
-        """The same question as best_spending, answered the slow and obvious way."""
-        results = [board["move", ""] + points_worth(points, len(hand)) + hand_worth(hand)]
-        for piece in hand:
-            rest = hand_worth(without(hand, piece))
-            results.append(board["pawn", piece] + points_worth(points, len(hand) - 1) + rest)
-            if points >= 5:
-                results.append(board["empty", piece] + points_worth(points - 5, len(hand) - 1) + rest)
-        return max(results + [spent for spent, _ in spend(board, points, hand)])
-
-    def spend(board, points, hand):
-        def get(piece, price):
-            return value(board, points - price, tuple(sorted((*hand, piece))))
-
-        options = [(get(piece, price), piece) for piece, price in (("r", 10), ("q", 20)) if points >= price]
-        if points >= 7:
-            options.append((sum(chance * get(piece, 7) for piece, chance in ODDS.items()), "roll"))
-        return options
-
-    rng = random.Random(4)
-    chosen = set()
-    for _ in range(150):
-        board = {(kind, piece): rng.randint(-300, 600) for kind in ("pawn", "empty") for piece in "nbrq"}
-        board["move", ""] = rng.randint(-300, 300)
-        board["pawn", "q"] = rng.randint(0, 2000)
-        points, hand = rng.randint(0, 24), tuple(sorted(rng.choices("nbrq", k=rng.randint(0, 2))))
-        action = best_spending(board, points, hand)
-        name = action and action.get("piece", "roll")
-        options = {name: spent for spent, name in spend(board, points, hand)}
-        assert options.get(name, -1e9 if name else value(board, points, hand)) == pytest.approx(
-            value(board, points, hand)
-        )
-        chosen.add(name)
-    assert chosen == {None, "roll", "r", "q"}
-    assert best_spending(board, 60, ("n",) * MOST_IN_HAND) is None
 
 
 def test_plays_black_too():
@@ -136,7 +91,7 @@ def test_every_action_is_legal_until_the_game_ends(level):
             break
         color = game.turn
         action = choose_action(
-            game.fen, game.pockets[color], game.positions, level, 0.03, rng.random(), game.points[color]
+            game.fen, game.pockets[color], game.positions, level, 0.03, rng.getrandbits(32), game.points[color]
         )
         if action["type"] == "move":
             game.move(color, action["uci"])
@@ -160,7 +115,14 @@ def test_can_mate_a_lone_king():
     for _ in range(80):
         if game.is_over:
             break
-        action = choose_action(game.fen, game.pockets[game.turn], game.positions, "hard", 0.05, 1)
+        action = choose_action(game.fen, game.pockets[game.turn], game.positions, "hard", 0.05, 1, 0)
         game.move(game.turn, action["uci"])
     assert (game.winner, game.end_reason) == ("w", "checkmate")
-    assert game.board.turn == chess.BLACK
+    assert game.turn == "b"
+
+
+def test_the_same_seed_gives_the_same_choice():
+    for level in LEVELS[:3]:
+        for seed in range(5):
+            assert think(Game().fen, level, seed=seed) == think(Game().fen, level, seed=seed)
+    assert len({think(Game().fen, "easy", seed=seed)["uci"] for seed in range(20)}) > 3

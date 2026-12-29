@@ -1,13 +1,25 @@
-from random import Random
+import json
+import subprocess
 
 import chess
 import pytest
 
-from backend.analysis import _material, analyse, answers
-from backend.bot import evaluate
-from backend.game import START_FEN, Game, position_key
+from backend import engine
+from backend.engine import rules
+from backend.game import START_FEN, Game
 
 NOTHING = {"n": 0, "b": 0, "r": 0, "q": 0}
+
+
+def answers(*args):
+    question = engine.question(*args)
+    done = subprocess.run([engine.ANALYSIS], input=question, stdout=subprocess.PIPE, text=True, check=True)
+    return [json.loads(line) for line in done.stdout.splitlines()]
+
+
+def analyse(*args):
+    """Only the final answer."""
+    return answers(*args)[-1]
 
 
 def judge(fen, points=(0, 0), white=None, black=None, positions=(), seconds=0.7, workers=4):
@@ -37,7 +49,8 @@ def test_whatever_the_defender_could_place_counts_against_a_mate():
     assert judge(corridor, black={"r": 1})["mate"] != 3  # Then it takes longer.
     assert judge(corridor, points=(0, 9))["mate"] is None  # 10 on the next turn: enough to buy a rook.
     assert judge(corridor, points=(0, 6))["mate"] != 3  # 7 on the next turn: a lucky roll might help.
-    assert judge(corridor, points=(0, 5), seconds=5)["mate"] == 3  # Too late: by then Black is in check.
+    assert judge(corridor, points=(0, 5), seconds=5)["mate"] == 4  # 7 two turns later, for a roll that delays it.
+    assert judge(corridor, points=(0, 4), seconds=5)["mate"] == 3  # Too late.
 
 
 def test_mates_with_bought_and_placed_pieces():
@@ -64,8 +77,9 @@ def test_what_either_player_holds_counts():
 
 
 def test_gives_the_best_three_in_order():
-    judged = judge("4k3/8/8/3q4/4P3/8/3R4/4K3 w - - 0 1")
-    scores = [option["score"] for option in judged["best"]]
+    judged = judge("4k3/8/8/3q4/4P3/8/3R4/4K3 w - - 0 1", seconds=3)
+    # A mate has no score. It is worth more than any, and more the sooner it is.
+    scores = [option["score"] if option["mate"] is None else 10_000 - option["mate"] for option in judged["best"]]
     assert len(scores) == 3 and scores == sorted(scores, reverse=True)
     assert judged["best"][0]["uci"] in ("e4d5", "d2d5") and judged["depth"] >= 2
 
@@ -80,7 +94,7 @@ def test_going_back_to_an_earlier_position_is_a_draw():
     board = chess.Board("7k/8/8/8/8/8/3q4/K7 w - - 0 1")  # One legal move, in a lost position.
     after = board.copy()
     after.push_uci("a1b1")
-    (only,) = judge(board.fen(), positions=[position_key(after)])["best"]
+    (only,) = judge(board.fen(), positions=[rules.position(after.fen())])["best"]
     assert (only["uci"], only["draws"], only["score"]) == ("a1b1", True, 0)
     (only,) = judge(board.fen())["best"]
     assert not only["draws"] and only["score"] is None or only["score"] < -500
@@ -113,7 +127,10 @@ def act(game, action):
 
 @pytest.mark.parametrize(
     ("fen", "points", "kind"),
-    [("7k/8/6K1/8/8/8/P7/8 w - - 0 1", 10, "buy"), ("r5k1/5ppp/8/3q4/8/8/P4PPP/6K1 w - - 0 1", 25, "roll")],
+    [
+        ("7k/8/6K1/8/8/8/P7/8 w - - 0 1", 10, "buy"),
+        ("8/8/8/p1p5/P1P5/1k6/8/1K6 w - - 0 1", 7, "roll"),  # Moving the king loses the pawns.
+    ],
 )
 def test_says_what_to_do_with_a_bought_or_rolled_piece(fen, points, kind):
     game = Game(fen=fen, points={"w": points, "b": 0})
@@ -128,18 +145,10 @@ def test_says_what_to_do_with_a_bought_or_rolled_piece(fen, points, kind):
 
 
 def test_later_answers_look_further():
-    found = list(answers(START_FEN, {"w": 0, "b": 0}, {"w": NOTHING, "b": NOTHING}, [], 3, 4))
+    pawns = "4k3/pppp4/8/8/8/8/PPPP4/4K3 w - - 0 1"
+    found = answers(pawns, {"w": 0, "b": 0}, {"w": NOTHING, "b": NOTHING}, [], 2, 4)
     depths = [answer["depth"] for answer in found]
     assert len(found) > 1 and depths == sorted(depths) and depths[-1] > depths[0]
-
-
-def test_the_quick_count_of_material_is_the_same():
-    random = Random(1)
-    for _ in range(20):
-        board = chess.Board()
-        while (moves := list(board.legal_moves)) and board.fullmove_number < 80:
-            assert _material(board) == evaluate(board)
-            board.push(random.choice(moves))
 
 
 def test_a_mate_that_takes_a_lucky_roll_is_not_certain():

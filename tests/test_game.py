@@ -3,7 +3,12 @@ import random
 import chess
 import pytest
 
-from backend.game import BUY_PRICES, CAPTURE_POINTS, EMPTY_SQUARE_FEE, ROLL_PRICE, ROLL_WEIGHTS, Game, IllegalAction
+from backend.engine import rules
+from backend.game import BUY_PRICES, EMPTY_SQUARE_FEE, ROLL_PRICE, Game, IllegalAction
+
+
+def board(game):
+    return chess.Board(game.fen)
 
 
 def pocket(**pieces):
@@ -13,11 +18,12 @@ def pocket(**pieces):
 def test_start_position_has_a_king_a_queen_and_fourteen_pawns_each():
     game = Game()
     for color in chess.COLORS:
-        assert len(game.board.pieces(chess.PAWN, color)) == 14
-        assert len(game.board.pieces(chess.KING, color)) == 1
-        assert len(game.board.pieces(chess.QUEEN, color)) == 1
-    assert game.board.piece_at(chess.D1).symbol() == "Q" and game.board.piece_at(chess.D8).symbol() == "q"
+        assert len(board(game).pieces(chess.PAWN, color)) == 14
+        assert len(board(game).pieces(chess.KING, color)) == 1
+        assert len(board(game).pieces(chess.QUEEN, color)) == 1
+    assert board(game).piece_at(chess.D1).symbol() == "Q" and board(game).piece_at(chess.D8).symbol() == "q"
     assert game.points == {"w": 7, "b": 6}
+    assert (game.turn, game.move_number, game.check, game.is_over) == ("w", 1, False, False)
 
 
 def test_each_player_gains_a_point_when_their_turn_starts():
@@ -28,7 +34,7 @@ def test_each_player_gains_a_point_when_their_turn_starts():
     assert game.points == {"w": 8, "b": 7}
 
 
-@pytest.mark.parametrize("piece, value", CAPTURE_POINTS.items())
+@pytest.mark.parametrize("piece, value", rules.CAPTURE_POINTS.items())
 def test_capturing_scores_the_piece_value(piece, value):
     game = Game(fen=f"4k3/8/8/3{piece}4/4P3/8/8/4K3 w - - 0 1")
     game.move("w", "e4d5")
@@ -41,7 +47,7 @@ def test_en_passant_is_played_and_scores_a_pawn():
     before = game.points["w"]
     game.move("w", "e5d6")
     assert game.points["w"] == before + 1
-    assert game.board.piece_at(chess.D5) is None
+    assert board(game).piece_at(chess.D5) is None
 
 
 def test_promotion():
@@ -49,13 +55,13 @@ def test_promotion():
     with pytest.raises(IllegalAction):
         game.move("w", "a7a8")
     game.move("w", "a7a8n")
-    assert game.board.piece_at(chess.A8).symbol() == "N"
+    assert board(game).piece_at(chess.A8).symbol() == "N"
 
 
 def test_illegal_moves_change_nothing():
     game = Game(fen="4k3/8/8/3p4/8/8/8/4K2R w - - 0 1")
     before = game.to_dict()
-    for uci in ("h1d5", "e1e3", "nonsense", ""):
+    for uci in ("h1d5", "e1e3", "nonsense", "", "e1é2", "\ud800"):
         with pytest.raises(IllegalAction):
             game.move("w", uci)
     assert game.to_dict() == before
@@ -63,7 +69,7 @@ def test_illegal_moves_change_nothing():
 
 def test_only_second_rank_pawns_move_two_squares():
     game = Game(fen="4k3/8/8/8/8/8/1P6/P3K3 w - - 0 1")
-    moves = {move.uci() for move in game.legal_moves()}
+    moves = set(game.legal_moves())
     assert {"a1a2", "b2b3", "b2b4"} <= moves
     assert "a1a3" not in moves
 
@@ -72,7 +78,7 @@ def test_back_rank_jump_does_not_rescue_a_mated_king():
     # Only b1-b3, which our rules forbid, could block the check on the third rank.
     game = Game(fen="3r2k1/8/8/8/7r/K7/7r/1P6 b - - 0 1")
     game.move("b", "d8d3")
-    assert not game.board.is_checkmate()
+    assert not board(game).is_checkmate()
     assert (game.winner, game.end_reason) == ("b", "checkmate")
 
 
@@ -87,14 +93,14 @@ def test_roll_costs_points_and_keeps_the_turn():
 
 
 def test_roll_odds():
-    assert ROLL_WEIGHTS == {"n": 40.5, "b": 40.5, "r": 18, "q": 1}
+    assert rules.ROLL_WEIGHTS == {"n": 40.5, "b": 40.5, "r": 18, "q": 1}
     rolls = 20_000
     game = Game(points={"w": rolls * ROLL_PRICE, "b": 0})
     for _ in range(rolls):
         game.roll("w")
     share = {piece: 100 * count / rolls for piece, count in game.pockets["w"].items()}
     # Six standard deviations: wrong odds fail, bad luck practically never does.
-    for piece, percent in ROLL_WEIGHTS.items():
+    for piece, percent in rules.ROLL_WEIGHTS.items():
         assert abs(share[piece] - percent) < 6 * (percent * (100 - percent) / rolls) ** 0.5
 
 
@@ -133,7 +139,7 @@ def test_cannot_act_out_of_turn():
 def test_place_replaces_a_pawn_and_ends_the_turn():
     game = Game(pockets={"w": pocket(q=1), "b": pocket()})
     game.place("w", "q", "c1")
-    assert game.board.piece_at(chess.C1).symbol() == "Q"
+    assert board(game).piece_at(chess.C1).symbol() == "Q"
     assert game.pockets["w"]["q"] == 0
     assert game.turn == "b"
     assert game.points["b"] == 7
@@ -161,9 +167,9 @@ def test_placing_on_an_empty_square_costs_points_and_keeps_the_pawn(color, squar
         game.points["b"] = 5
     assert square in game.empty_squares() and too_far not in game.empty_squares()
     game.place(color, "n", square)
-    piece = game.board.piece_at(chess.parse_square(square))
+    piece = board(game).piece_at(chess.parse_square(square))
     assert (piece.piece_type, piece.color) == (chess.KNIGHT, color == "w")
-    assert len(game.board.pieces(chess.PAWN, color == "w")) == 14
+    assert len(board(game).pieces(chess.PAWN, color == "w")) == 14
     assert game.points[color] == 0 and game.pockets[color]["n"] == 0
     assert game.turn != color and game.last_move == [square]
 
@@ -200,8 +206,8 @@ def test_checkmate():
 
 
 def test_placing_a_piece_can_be_checkmate():
-    game = Game(fen="P5k1/5ppp/8/8/8/8/8/4K3 w - - 0 1", pockets={"w": pocket(r=1), "b": pocket()})
-    game.place("w", "r", "a8")
+    game = Game(fen="7k/5K2/8/8/8/7P/8/8 w - - 0 1", pockets={"w": pocket(r=1), "b": pocket()})
+    game.place("w", "r", "h3")
     assert (game.winner, game.end_reason) == ("w", "checkmate")
 
 
@@ -250,10 +256,10 @@ def test_random_games_always_finish_in_a_sane_state():
             if owned and squares and rng.random() < 0.5:
                 game.place(color, rng.choice(owned), rng.choice(squares))
             else:
-                game.move(color, rng.choice(game.legal_moves()).uci())
+                game.move(color, rng.choice(game.legal_moves()))
             assert min(game.points.values()) >= 0
-            assert len(game.board.pieces(chess.KING, chess.WHITE)) == 1
-            assert len(game.board.pieces(chess.KING, chess.BLACK)) == 1
+            assert len(board(game).pieces(chess.KING, chess.WHITE)) == 1
+            assert len(board(game).pieces(chess.KING, chess.BLACK)) == 1
 
 
 def timed(**kwargs):

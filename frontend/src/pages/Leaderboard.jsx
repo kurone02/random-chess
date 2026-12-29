@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { percent, Tally } from '../results.jsx';
 
-const CATEGORIES = { rated: 'Players', easy: 'Easy bot', medium: 'Medium bot', hard: 'Hard bot' };
+const CATEGORIES = { rated: 'Players', easy: 'Easy bot', medium: 'Medium bot', hard: 'Hard bot', impossible: 'Impossible bot' };
 
 export default function Leaderboard() {
   const [params] = useSearchParams();

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -13,7 +13,8 @@ from .auth import optional_user
 LISTED = 100
 HISTORY_PAGE = 20
 RANKED_AFTER = 5  # Games against a bot before a score counts, so that one lucky win does not lead forever.
-BOT_LEVELS = ("easy", "medium", "hard")
+BotLevel = Literal["easy", "medium", "hard", "impossible"]
+BOT_LEVELS = get_args(BotLevel)
 
 # One row per finished bot match without hints, from the view of the player.
 BOT_RESULTS = """
@@ -33,7 +34,7 @@ def _with_score(row: sqlite3.Row) -> dict:
 
 
 @router.get("/leaderboard")
-def leaderboard(category: Literal["rated", "easy", "medium", "hard"] = "rated") -> list[dict]:
+def leaderboard(category: Literal["rated"] | BotLevel = "rated") -> list[dict]:
     with db.connect() as connection:
         if category == "rated":
             rows = connection.execute(

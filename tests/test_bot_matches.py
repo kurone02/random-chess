@@ -33,7 +33,7 @@ def stored_game(code):
         return json.loads(connection.execute("SELECT game FROM matches WHERE code = ?", (code,)).fetchone()["game"])
 
 
-@pytest.mark.parametrize("level", ["easy", "medium", "hard"])
+@pytest.mark.parametrize("level", ["easy", "medium", "hard", "impossible"])
 def test_bot_answers_every_move(client, level):
     code = start(client, level)
     with client.websocket_connect(f"/api/matches/{code}/ws") as ws:
@@ -59,10 +59,10 @@ def test_bot_spends_its_points(client):
         # The next message is the end of the bot's turn: its spending is not announced.
         assert ws.receive_json()["turn"] == "w"
     saved = stored_game(code)
-    black = Game.from_dict(saved).board.occupied_co[False].bit_count()
-    pawns = len(Game.from_dict(saved).board.pieces(1, False))
+    board = saved["fen"].split()[0]
+    placed = sum(board.count(piece) for piece in "nbrq") - 1  # Apart from the first queen.
     assert saved["points"]["b"] <= 41 - 14
-    assert sum(saved["pockets"]["b"].values()) + (black - pawns - 2) >= 2
+    assert sum(saved["pockets"]["b"].values()) + placed >= 2
 
 
 def test_bot_can_play_white(client):
@@ -129,7 +129,7 @@ def test_nobody_can_join_a_bot_match(client):
     other = TestClient(app)
     other.post("/api/register", json={"username": "other", "password": "correct horse"})
     assert other.post(f"/api/matches/{code}/join").status_code == 409
-    assert client.post("/api/matches", json={"bot": "impossible"}).status_code == 422
+    assert client.post("/api/matches", json={"bot": "unknown"}).status_code == 422
 
 
 @pytest.mark.parametrize("had_bots", [False, True])

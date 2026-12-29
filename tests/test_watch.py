@@ -10,7 +10,7 @@ from test_admin import OURS, admin  # noqa: F401
 from test_api import database, match, player, socket  # noqa: F401
 from test_bot_matches import set_game, start, stored_game
 
-from backend import db, watch
+from backend import db, matches, watch
 from backend.app import app
 from backend.game import START_FEN, Game
 from backend.matches import snapshot
@@ -196,11 +196,18 @@ def test_asking_again_drops_the_previous_question(match, monkeypatch):
     with socket(white, code) as w:
         w.receive_json()
         play(w, move("e2e4"), {"type": "resign"})
-    monkeypatch.setattr(watch, "ANALYSIS_SECONDS", 3)
+    engine_answers = matches.engine_answers
+
+    async def slow_answers(*args):
+        await asyncio.sleep(1.5)
+        async for answer in engine_answers(*args):
+            yield answer
+
+    monkeypatch.setattr(matches, "engine_answers", slow_answers)  # So that the first is not answered yet.
+    monkeypatch.setattr(watch, "ANALYSIS_SECONDS", 0.3)
     with ThreadPoolExecutor() as pool:
         first = pool.submit(ask, white, code, 0)
         time.sleep(0.7)
-        monkeypatch.setattr(watch, "ANALYSIS_SECONDS", 0.3)
         assert ask(white, code, 1).status_code == 200
         assert first.result(timeout=2).status_code == 409
     assert not watch.analyses.running

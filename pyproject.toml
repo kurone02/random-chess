@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "Online chess where your army is rolled, not given"
 requires-python = ">=3.11"
 dependencies = [
-    "chess>=2.1.0",
     "fastapi>=0.169.1",
+    "pybind11>=3.1.0",
     "uvicorn[standard]>=0.58.0",
 ]
 
@@ -18,6 +18,7 @@ pythonpath = ["."]
 
 [dependency-groups]
 dev = [
+    "chess>=2.1.0",
     "httpx>=0.29.0",
     "pytest>=9.2.0",
 ]

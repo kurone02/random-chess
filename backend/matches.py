@@ -7,9 +7,7 @@ import json
 import logging
 import os
 import secrets
-import signal
 import sqlite3
-import sys
 import time
 from collections import defaultdict
 from collections.abc import AsyncIterator
@@ -21,9 +19,10 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from pydantic import BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import db
+from . import db, engine
 from .auth import COOKIE, CurrentUser, optional_user, user_for_token
 from .game import BUY_PRICES, DEFAULT_MINUTES, EMPTY_SQUARE_FEE, ROLL_PRICE, Game, IllegalAction
+from .players import BotLevel
 
 ELO_K = 32
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # No look-alikes such as 0/O or 1/I/L.
@@ -33,8 +32,7 @@ BOT_PAUSE = 0.6  # The shortest, so that you can follow what it does.
 PLAYERS = ("w", "b")
 REFUSED = 4403  # Closes a socket for good: the browser does not try again.
 SPENDING = ("roll", "buy")  # Actions that do not end the turn and that the opponent must not notice.
-BOTS_AT_ONCE = max(1, (os.cpu_count() or 2) - 1)
-PROJECT = Path(__file__).resolve().parent.parent
+BOTS_AT_ONCE = max(1, (os.cpu_count() or 2) // 2)  # On one processor core each. Analysis needs some too.
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -52,7 +50,7 @@ router = APIRouter(prefix="/api")
 
 class NewMatch(BaseModel):
     minutes: int = Field(default=DEFAULT_MINUTES, ge=1, le=180)
-    bot: Literal["easy", "medium", "hard"] | None = None
+    bot: BotLevel | None = None
     color: Literal["w", "b"] = "w"
 
     @model_validator(mode="after")
@@ -129,7 +127,7 @@ def snapshot(game: Game) -> dict:
     return {
         "fen": game.fen,
         "last_move": list(game.last_move),
-        "check": game.board.is_check(),
+        "check": game.check,
         "points": dict(game.points),
         "pockets": {color: dict(pocket) for color, pocket in game.pockets.items()},
         "seconds": game.clock and dict(game.clock),
@@ -220,7 +218,7 @@ def view(match: sqlite3.Row, seat: str) -> dict:
         "rated": match["bot"] is None,
         "fen": game.fen,
         "turn": game.turn,
-        "check": game.board.is_check(),
+        "check": game.check,
         "last_move": game.last_move,
         "seconds_left": game.clock and {side: game.time_left(side, now) for side in PLAYERS},
         "winner": game.winner,
@@ -239,7 +237,7 @@ def view(match: sqlite3.Row, seat: str) -> dict:
         "roll_price": ROLL_PRICE,
         "buy_prices": BUY_PRICES,
         "empty_square_fee": EMPTY_SQUARE_FEE,
-        "legal_moves": [move.uci() for move in game.legal_moves()] if my_turn else [],
+        "legal_moves": game.legal_moves() if my_turn else [],
         "placeable": game.placeable_squares() if my_turn else [],
         "empty_squares": game.empty_squares() if my_turn else [],
     }
@@ -356,34 +354,34 @@ class Timekeeper:
 timekeeper = Timekeeper()
 
 
-async def engine_answers(module: str, position: dict) -> AsyncIterator[dict]:
+async def engine_answers(program: Path, question: str) -> AsyncIterator[dict]:
     """Let a separate process think about a position. It may give better answers as it goes."""
     process = await asyncio.create_subprocess_exec(
-        *(sys.executable, "-m", module),
+        program,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        cwd=PROJECT,
         start_new_session=True,  # Ctrl+C is for the server, not for the engine.
     )
     try:
-        process.stdin.write(json.dumps(position).encode())
+        process.stdin.write(question.encode())
         process.stdin.close()
         async for line in process.stdout:
             yield json.loads(line)
         await process.wait()
     finally:
         if process.returncode is None:
-            os.killpg(process.pid, signal.SIGKILL)  # With the processes it started itself.
+            process.kill()
     if process.returncode:
-        raise RuntimeError(f"{module} ended with code {process.returncode}")
+        raise RuntimeError(f"{program.name} ended with code {process.returncode}")
 
 
-async def run_engine(module: str, position: dict, free: asyncio.Semaphore) -> dict:
-    """The final answer of an engine that starts once there is room."""
-    async with free, aclosing(engine_answers(module, position)) as answers:
-        async for answer in answers:
+async def bot_action(position: dict) -> dict:
+    """What a bot does. The position only has what the bot may know, and the level to play at."""
+    question = engine.bot_question(**position, seed=secrets.randbits(32))
+    async with aclosing(engine_answers(engine.BOT, question)) as answers:
+        async for action in answers:
             pass
-    return answer
+    return action
 
 
 class Bots:
@@ -416,18 +414,17 @@ class Bots:
                 game = load_game(match)
                 left = game.time_left(color, time.time())
                 seconds = BOT_SECONDS if left is None else min(BOT_SECONDS, left / 20)
-                action = await run_engine(
-                    "backend.bot",
-                    {
-                        "fen": game.fen,
-                        "pocket": game.pockets[color],
-                        "points": game.points[color],
-                        "positions": game.positions,
-                        "level": match["bot"],
-                        "seconds": seconds,
-                    },
-                    self.free,
-                )
+                async with self.free:
+                    action = await bot_action(
+                        {
+                            "fen": game.fen,
+                            "pocket": game.pockets[color],
+                            "points": game.points[color],
+                            "positions": game.positions,
+                            "level": match["bot"],
+                            "seconds": seconds,
+                        }
+                    )
                 if action["type"] not in SPENDING:
                     break
                 act(code, color, action)  # Then think again with the new piece.

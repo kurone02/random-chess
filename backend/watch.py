@@ -19,18 +19,18 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Annotated
 
-import chess
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import analysis, db, matches
+from . import db, engine, matches
 from .auth import CurrentUser, optional_user, required_from_our_pages
-from .game import Game, legal_moves, position_key
+from .engine import rules
+from .game import Game
 
 ANALYSIS_SECONDS = 30.0
 SHARED_SECONDS = 3.0  # What everyone gets at least when others are waiting for their turn.
-ANALYSES_AT_ONCE = max(1, (os.cpu_count() or 1) // (2 * analysis.WORKERS))
+ANALYSES_AT_ONCE = max(1, (os.cpu_count() or 1) // (2 * engine.WORKERS))
 
 router = APIRouter(prefix="/api")
 
@@ -50,7 +50,7 @@ class Analyses:
         finally:
             self.waiting -= 1
         try:
-            async with aclosing(matches.engine_answers("backend.analysis", position)) as found:
+            async with aclosing(matches.engine_answers(engine.ANALYSIS, engine.question(**position))) as found:
                 async for answer in found:
                     answers.put_nowait(answer)
         finally:
@@ -120,7 +120,7 @@ def live(user: CurrentUser) -> list[dict]:
                 "code": row["code"],
                 **_players(row),
                 "fen": game.fen,
-                "move": game.board.fullmove_number,
+                "move": game.move_number,
                 "is_player": matches.color_of(row, user["id"]) is not None,
             }
         )
@@ -165,10 +165,9 @@ def _finished_position(steps: list[dict], number: int) -> dict:
         action = step.get("action", {}).get("type")
         if action in matches.SPENDING:
             continue
-        board = chess.Board(step["fen"])
-        if action == "place" or board.halfmove_clock == 0:
+        if action and rules.is_final(action, step["fen"]):
             earlier.clear()
-        earlier.append(position_key(board))
+        earlier.append(rules.position(step["fen"]))
     step = steps[number]
     return {"fen": step["fen"], "points": step["points"], "pockets": step["pockets"], "positions": earlier}
 
@@ -198,7 +197,7 @@ async def analyse(code: str, question: Question, user: CurrentUser, request: Req
             raise HTTPException(409, "There is nothing to analyze in that match.")
     if now_assisted:
         await matches.hub.disconnect_spectators(match["code"], "This match is now private.")
-    if next(legal_moves(chess.Board(position["fen"])), None) is None:
+    if not Game(position["fen"]).legal_moves():
         raise HTTPException(409, "The match is over in this position.")
     answers = analyses.ask(user["id"], {**position, "seconds": ANALYSIS_SECONDS}, request)
     first = await anext(answers, None)  # Before that, a proper error is still possible.
